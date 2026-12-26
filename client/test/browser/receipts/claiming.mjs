@@ -999,7 +999,8 @@ async function claimReceiptPhoto(env) {
     const viewerViewport = viewer.locator(".receipt-photo-viewport");
     const fittedPhotoBox = await viewerPhoto.boundingBox();
     assert.ok(fittedPhotoBox, "Fitted receipt has a rendered size");
-    const naturalResolutionZoom = (300 / fittedPhotoBox.width) * 100;
+    // The long image fits by height. Inferring zoom from its narrow rounded width loses precision.
+    const naturalResolutionZoom = (5000 / fittedPhotoBox.height) * 100;
     const expectPhotoFitted = async () => {
       const photoBox = await viewerPhoto.boundingBox();
       const viewportBox = await viewerViewport.boundingBox();

@@ -72,7 +72,8 @@ export function ReceiptPhotoViewer({ image, points, subject, close, title, kicke
   }, []);
 
   const fit = Math.min(size.width / image.width, size.height / image.height);
-  const maxScale = Math.max(4, 2 / fit);
+  const maxZoomPercent = Math.max(400, Math.round(200 / fit));
+  const maxScale = maxZoomPercent / 100;
   return <Dialog title={title ?? (subject ? `Receipt photo · ${subject}` : "Receipt photo")} kicker={kicker} className="receipt-photo-viewer" closeLabel="Close photo" close={requestClose}>
     <div className="receipt-photo-tools">
       <button type="button" className="button secondary" aria-label="Zoom out" disabled={scale <= 1} onClick={() => void zoom.current?.zoomOut(0.5)}><ZoomOut size={18} /></button>
