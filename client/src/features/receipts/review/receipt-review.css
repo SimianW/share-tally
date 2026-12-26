@@ -195,8 +195,20 @@
 .receipt-correction-actions { display: flex; flex-wrap: wrap; gap: var(--space-3); }
 
 /* Participant claiming reuses the compact item surface and receipt sheet. */
-.claim-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: var(--space-4) 0; }
-.claim-filters button { padding: var(--space-2) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-sm); }
+.claim-heading, .claim-price, .claim-removal { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); }
+.claim-heading, .claim-price { flex-wrap: wrap; }
+.claim-heading { margin-bottom: var(--space-3); }
+.claim-summary-trigger { margin-left: auto; }
+.claim-summary-trigger, .claim-undo { min-height: 44px; padding: var(--space-2); color: var(--accent-ink); background: transparent; border: 0; font: inherit; font-size: var(--text-sm); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.claim-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+@media (max-width: 1099px) {
+  .claim-filters { flex-basis: 100%; }
+}
+@media (min-width: 1100px) {
+  .claim-filters { order: 1; margin-inline: var(--space-4) auto; }
+  .claim-summary-trigger { order: 2; }
+}
+.claim-filters button { min-height: 44px; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); font-size: var(--text-sm); }
 .claim-filters button[aria-pressed="true"] { border-color: var(--money-owed); background: var(--surface-soft); font-weight: 700; }
 .claim-row-details { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .claim-avatars { display: inline-flex; padding-left: var(--space-2); }
@@ -206,18 +218,29 @@
 .claim-left.is-over { color: var(--status-danger); font-weight: 700; }
 .claim-mine { color: var(--ink); }
 .claim-sheet .receipt-cost-breakdown { margin-top: var(--space-3); }
-/* Previous and Next sit in the header at every size. Each keeps its 32px circle, but an invisible
-   ring widens the touch target to 44px; the gap keeps neighbouring targets from overlapping. */
-.claim-sheet-nav { display: flex; gap: var(--space-3); }
-.claim-sheet-nav .icon-button { position: relative; color: var(--ink); cursor: pointer; }
-.claim-sheet-nav .icon-button::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; }
+.claim-sheet .dialog-heading { margin-bottom: var(--space-3); }
+.claim-sheet .dialog-heading-actions, .claim-sheet-nav { display: flex; gap: 0; }
+.claim-sheet .dialog-heading .icon-button {
+  width: 44px; height: 44px; box-sizing: border-box; border: 6px solid transparent;
+  background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink);
+}
 /* aria-disabled rather than disabled, so focus stays on the button at either end of the list. */
 .claim-sheet-nav .icon-button[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }
 .claim-sheet-nav .icon-button:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
 @media (hover: hover) {
-  .claim-sheet-nav .icon-button:hover:not([aria-disabled="true"]) { background: var(--surface-soft); }
+  .claim-sheet-nav .icon-button:hover:not([aria-disabled="true"]) { background-color: var(--surface-soft); }
 }
-.claim-sheet .receipt-sheet-content { animation: claim-item-in .22s ease-out; }
+.claim-sheet .receipt-sheet-content { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); animation: claim-item-in .22s ease-out; }
+.claim-price, .claim-removal { font-size: var(--text-sm); color: var(--ink-secondary); }
+.claim-price strong { font-size: var(--text-lg); color: var(--ink); font-variant-numeric: tabular-nums; }
+.claim-availability { font-size: var(--text-sm); color: var(--status-success); overflow-wrap: anywhere; }
+.claim-removal { color: var(--status-warning); }
+.claim-calculation { border-top: 1px solid var(--line); }
+.claim-calculation summary { padding-block: var(--space-3); min-height: 44px; font-weight: 700; font-size: var(--text-sm); cursor: pointer; }
+.claim-saved { overflow-wrap: anywhere; }
+.claim-saved .receipt-cost-breakdown dd { white-space: nowrap; }
+.claim-sheet .claim-portion-choices button, .claim-sheet .button, .claim-sheet .receipt-photo-open { min-height: 44px; }
+.claim-sheet .receipt-editor-photo .receipt-photo-open > svg { max-height: 120px; }
 @keyframes claim-item-in { from { opacity: 0; transform: translateY(6px); } }
 @media (prefers-reduced-motion: reduce) { .claim-sheet .receipt-sheet-content { animation: none; } }
 .claim-options { display: grid; gap: var(--space-3); }
@@ -357,10 +380,14 @@
 .claim-custom [role="alert"] { color: var(--money-owe); }
 .claim-remove { justify-self: start; }
 .claim-sticky-footer { position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); padding: var(--space-4); background: var(--bg); border-top: 1px solid var(--line); box-shadow: 0 -5px 16px color-mix(in srgb, var(--shadow-color) 5%, transparent); }
-.claim-summary-trigger { padding: var(--space-2); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); font: inherit; font-size: var(--text-sm); }
-.claim-share { margin-left: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-height: 740px) {
+  .claim-sticky-footer:has(.button.secondary):not(:has(.claim-attention-chips, .claim-footer-error)) { position: static; }
+}
+.claim-share { margin-right: auto; font-weight: 700; font-variant-numeric: tabular-nums; }
 @media (max-width: 700px) {
-  .claim-sticky-footer { padding-bottom: max(var(--space-3), env(safe-area-inset-bottom)); }
+  .claim-filters button { padding-inline: var(--space-2); }
+  .claim-sticky-footer { gap: var(--space-2); padding: var(--space-3) 0 max(var(--space-3), env(safe-area-inset-bottom)); }
+  .claim-share { font-size: var(--text-sm); }
   .claim-sticky-footer > .button { width: 100%; order: 3; }
   .claim-row-details { gap: var(--space-1) var(--space-2); }
   .claim-sheet { --claim-sheet-pad: var(--space-5); }

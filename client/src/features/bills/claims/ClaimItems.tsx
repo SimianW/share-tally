@@ -4,7 +4,7 @@ import type { BillItem } from "@share-tally/domain/contracts/receipts";
 import { fraction, type Fraction } from '@share-tally/domain/fractions';
 import { ArrowRight, Check, CircleAlert, Sparkles, Trash2 } from "lucide-react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { claimable, cost, lessOrEqual, one, parse, shortText, subtract, text, zero } from "../../../shared/fractions";
+import { claimable, cost, one, parse, shortText, subtract, text } from "../../../shared/fractions";
 import { money } from "../../../shared/money";
 import { Avatar } from "../../../shared/ui/Avatar";
 import { Button } from "../../../shared/ui/Button";
@@ -15,9 +15,9 @@ import { PortionChoices } from "../../../shared/ui/portions/PortionPicker";
 import { ReceiptLinePhoto } from "../../receipts/photos/ReceiptLinePhoto";
 import { ReceiptPhoto } from "../../receipts/photos/ReceiptPhoto";
 import { ReceiptItemRow } from "../../receipts/review/ReceiptItemRow";
-import { roomFor, unclaimedPortion } from './claim-availability';
+import type { itemPicks } from './claim-availability';
 import { useClaimChanges } from "./claim-changes";
-import { share, signed } from "./claim-fractions";
+import { signed } from "./claim-fractions";
 import { needsReview, type Blocker, type ClaimReview, type ItemAttention, type RemovedItem } from "./claim-review";
 import { ClaimDetail } from "./ClaimDetail";
 import { ClaimPortion, ItemPortionBar } from "./ClaimPortion";
@@ -35,13 +35,13 @@ const subscribeDesktop = (notify: () => void) => {
   return () => desktopQuery.removeEventListener("change", notify);
 };
 
-export function ClaimItems({ bill, selection, review, change, acknowledge, dismissRemoved, busy, terminal, confirmAction, error }: {
-  bill: Bill; selection: Record<string, string>; review: ClaimReview;
+export function ClaimItems({ bill, picks, review, change, acknowledge, dismissRemoved, busy, reviewing, confirmAction, error }: {
+  bill: Bill; picks: ReturnType<typeof itemPicks>; review: ClaimReview;
   change: (id: string, fraction: string) => void;
   /** Marks an item seen at its current version, price and name. */
   acknowledge: (item: BillItem) => void;
   dismissRemoved: (id: string) => void;
-  busy: boolean; terminal: boolean; confirmAction: ReactNode; error: string;
+  busy: boolean; reviewing: boolean; confirmAction: ReactNode; error: string;
 }) {
   const desktop = useSyncExternalStore(subscribeDesktop, () => desktopQuery.matches);
   const [focusedId, setFocusedId] = useState<string | null>(null);
@@ -52,11 +52,10 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
   const own = bill.participants.find((p) => p.isCurrentUser);
   const changes = useClaimChanges(items, own?.userId);
   // Attention only applies to a participant who can still confirm.
-  const reviewing = !terminal && !!own;
   const attention = reviewing ? review.attention : {};
   const blockers = reviewing ? review.blockers : [];
   const initiatorName = own?.userId === bill.initiatorId ? "You" : memberName(bill.participants.find((p) => p.userId === bill.initiatorId));
-  const [filter, setFilter] = useState<"unclaimed" | "mine" | "all">("all");
+  const [chosenFilter, setFilter] = useState<"unclaimed" | "mine" | "all" | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   // The list the sheet was opened from, so Previous and Next follow what was on screen.
   const [order, setOrder] = useState<string[]>([]);
@@ -74,32 +73,31 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
   const active = items.find((i) => i.id === activeId);
   const region = active?.receiptRegion;
   const page = bill.photo && !bill.photo.expired ? bill.photo.pages?.find((entry) => entry.pageNumber === region?.pageNumber) : undefined;
-  const room = (item: BillItem) => roomFor(item, own?.userId);
-  const left = unclaimedPortion;
-  const mine = (item: BillItem) => !!selection[item.id] || item.claims.some((c) => c.userId === own?.userId);
-  const unclaimed = items.filter((i) => left(i).n > 0n);
-  const myItems = items.filter(mine);
+  const unclaimed = items.filter(item => picks[item.id].free.n > 0n);
+  const myItems = items.filter(item => picks[item.id].selected || picks[item.id].removing);
+  const startWithAvailable = !desktop && reviewing && !own?.confirmedAt && !myItems.length &&
+    !blockers.length && unclaimed.length > 0 && unclaimed.length < items.length;
+  const filter = chosenFilter ?? (startWithAvailable ? "unclaimed" : "all");
   const displayed = filter === "unclaimed" ? unclaimed : filter === "mine" ? myItems : items;
-  const sequence = (desktop ? displayed.map((item) => item.id) : order).filter((id) => items.some((item) => item.id === id));
+  const sequence = order.filter((id) => items.some((item) => item.id === id));
   const position = active ? sequence.indexOf(active.id) : -1;
   // Located in the opening list, so a pending advance still finds the next item if this one was removed.
-  const navigationOrder = desktop ? sequence : order;
-  const index = activeId ? navigationOrder.indexOf(activeId) : -1;
-  const before = index < 0 ? [] : navigationOrder.slice(0, index).reverse();
-  const after = index < 0 ? [] : navigationOrder.slice(index + 1);
+  const index = activeId ? order.indexOf(activeId) : -1;
+  const before = index < 0 ? [] : order.slice(0, index).reverse();
+  const after = index < 0 ? [] : order.slice(index + 1);
   const itemFor = (id: string) => items.find((item) => item.id === id);
   const previousId = before.find(itemFor) ?? null;
   const nextId = after.find(itemFor) ?? null;
   // Auto-advance passes over items others already hold in full; Previous and Next still visit every item.
   const nextOpenId = after.find((id) => {
     const item = itemFor(id);
-    return item && room(item).n > 0n;
+    return item && picks[id].room.n > 0n;
   }) ?? null;
   // A pending advance reads these when it fires, so a bill refresh during the pause is respected.
   // Updated during commit, so a timer that fires between a render and its effects still sees that render.
   // The item and its attention let a pending advance notice that the item changed or ran out meanwhile.
-  const latest = useRef({ activeId, nextOpenId, terminal, items, attention, blockers });
-  useLayoutEffect(() => { latest.current = { activeId, nextOpenId, terminal, items, attention, blockers }; });
+  const latest = useRef({ activeId, nextOpenId, reviewing, items, attention, blockers });
+  useLayoutEffect(() => { latest.current = { activeId, nextOpenId, reviewing, items, attention, blockers }; });
   useEffect(() => () => window.clearTimeout(advance.current), []);
   // Moving to another item replaces the sheet content; if focus was in it, the heading takes over.
   useEffect(() => {
@@ -130,7 +128,9 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
   }
   function closeItem() {
     showItem(null);
-    if (desktop && activeId) focusRow(activeId);
+    if (desktop && activeId && displayed.length) {
+      focusRow(displayed.some(item => item.id === activeId) ? activeId : displayed[0].id);
+    }
   }
   function open(item: BillItem) {
     setOrder(displayed.map((entry) => entry.id));
@@ -156,10 +156,10 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
     window.clearTimeout(advance.current);
     if (desktop) return;
     advance.current = window.setTimeout(() => {
-      const { activeId: current, nextOpenId: next, terminal: ended, items: now, attention: state, blockers: pending } = latest.current;
+      const { activeId: current, nextOpenId: next, reviewing: editable, items: now, attention: state, blockers: pending } = latest.current;
       // A bill that completed or was canceled during the pause stays on the item just picked,
       // and so does an item whose price or name changed or that ran out meanwhile.
-      if (current !== item.id || ended || desktopQuery.matches) return;
+      if (current !== item.id || !editable || desktopQuery.matches) return;
       const live = now.find((entry) => entry.id === item.id);
       if (live && (live.version !== item.version || state[item.id]?.over)) return;
       if (next) navigateToItem(next, { items: now, attention: state, blockers: pending }); else showItem(null);
@@ -256,13 +256,12 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
       const target = event.target instanceof Element ? event.target : null;
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
         (event.shiftKey && !["J", "K"].includes(event.key)) || !target?.closest(".claim-workspace") || target.closest("dialog, [popover], input, textarea, select, [contenteditable]")) return;
-      const focused = displayed.find((item) => item.id === focusedId) ?? displayed[0];
-      if (!focused) return;
+      const focused = displayed.find((item) => item.id === focusedId);
       const move = ["ArrowDown", "j", "J", "ArrowUp", "k", "K"].includes(event.key);
-      if (move) {
+      if (move && displayed.length) {
         event.preventDefault();
         const delta = event.key === "ArrowDown" || event.key.toLowerCase() === "j" ? 1 : -1;
-        const next = displayed[Math.max(0, Math.min(displayed.length - 1, displayed.indexOf(focused) + delta))];
+        const next = displayed[Math.max(0, Math.min(displayed.length - 1, focused ? displayed.indexOf(focused) + delta : 0))];
         setFocusedId(next.id);
         focusRow(next.id, true);
       } else if (event.key === "Escape" && active) {
@@ -271,41 +270,57 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
       } else if (active && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
         event.preventDefault();
         navigateToItem(event.key === "ArrowLeft" ? previousId : nextId);
-      } else if (event.key === "Enter" && target.classList.contains("claim-table-open")) {
+      } else if (focused && event.key === "Enter" && target.classList.contains("claim-table-open")) {
         event.preventDefault();
         open(focused);
       } else if (/^[1-7]$/.test(event.key) && reviewing) {
         event.preventDefault();
-        table.current?.querySelector<HTMLButtonElement>(`[data-item="${CSS.escape(focused.id)}"] .claim-portion-choices button:nth-child(${event.key})`)?.click();
+        const picker = target.closest(".claim-detail") ?? (focused && table.current?.querySelector(`[data-item="${CSS.escape(focused.id)}"]`));
+        picker?.querySelector<HTMLButtonElement>(`.claim-portion-choices button:nth-child(${event.key})`)?.click();
       }
     }
     document.addEventListener("keydown", keys);
     return () => document.removeEventListener("keydown", keys);
   });
   function portionChoices(item: BillItem, inline = false) {
-    const picked = parse(selection[item.id] ?? "");
-    const even = choices[0];
-    const isEven = picked?.n === even.fraction.n && picked?.d === even.fraction.d;
-    const pressed = selectedCustom[item.id] ? (isEven ? even.key : "custom")
-      : choices.find((choice) => picked?.n === choice.fraction.n && picked?.d === choice.fraction.d)?.key ?? null;
+    const picked = picks[item.id].selected;
+    const preset = choices.find(choice => picked?.n === choice.fraction.n && picked.d === choice.fraction.d);
+    const lastCustom = customChoices[item.id];
+    const custom = picked && (!preset || (preset.key !== "even" && selectedCustom[item.id] && lastCustom === shortText(picked))) ? picked : null;
+    const pressed = custom ? "custom" : preset?.key ?? null;
     const over = attention[item.id]?.over;
     const remainder = over && claimable(over.left) ? over.left : null;
     return <PortionChoices label="Your portion" totalCents={item.finalCents} choices={choices} pressed={pressed}
-      custom={customChoices[item.id] ? parse(customChoices[item.id]) : null}
-      customStart={customChoices[item.id] || selection[item.id] || ""}
+      custom={custom ?? parse(lastCustom ?? "")}
+      customStart={custom ? shortText(custom) : lastCustom || (picked ? shortText(picked) : "")}
       customOpen={inline ? popoverId === item.id : customOpen}
       setCustomOpen={inline ? (value) => setPopoverId(value ? item.id : null) : setCustomOpen}
-      inline={inline} cap={room(item)} disabled={busy}
+      inline={inline} cap={picks[item.id].room} disabled={busy}
       takeLeft={!inline && remainder ? { fraction: remainder, label: `Take the ${shortText(remainder)} left · ${money(cost(item.finalCents, remainder))}` } : null}
-      onPick={(value, custom) => choose(item, custom ? text(value) : shortText(value), custom)} />;
+      onPick={(value, custom) => choose(item, shortText(value), custom)} />;
   }
   // When a pick no longer fits, the sheet offers whatever is still left in one tap, but only if
   // that remainder is itself a claimable fraction. It is never rounded to make it one.
   const activeOver = active ? attention[active.id]?.over : null;
+  const kicker = reviewing ? "CLAIM AN ITEM" : "ITEM DETAILS";
+  function freeLabel(item: BillItem) {
+    const { free, pending } = picks[item.id];
+    if (free.n === 0n) return pending || item.claims.some(claim => !claim.confirmedAt) ? "None left" : "Fully claimed";
+    if (!reviewing) return free.n === free.d ? "Unclaimed" : `${shortText(free)} unclaimed`;
+    return free.n === free.d ? "All available" : `${shortText(free)} left`;
+  }
+  function undo(item: BillItem) {
+    return <button type="button" className="claim-undo" disabled={busy}
+      onClick={() => change(item.id, picks[item.id].saved)}>Undo<span className="sr-only"> removal of {item.name}</span></button>;
+  }
   return <>
-    <div className="claim-filters" aria-label="Filter items">
-      {([ ["unclaimed", `Unclaimed (${unclaimed.length})`], ["mine", `Mine (${myItems.length})`], ["all", `All (${items.length})`] ] as const).map(([key, label]) =>
-        <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+    <div className="claim-heading">
+      <h2>Items &amp; claims</h2>
+      <button type="button" className="claim-summary-trigger" aria-haspopup="dialog" onClick={() => setSummary(true)}>Receipt<span className="bill-action-full"> summary</span></button>
+      <div className="claim-filters" aria-label="Filter items">
+        {([ ["unclaimed", `Unclaimed (${unclaimed.length})`], ["mine", `Mine (${myItems.length})`], ["all", `All (${items.length})`] ] as const).map(([key, label]) =>
+          <button type="button" key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>{label}</button>)}
+      </div>
     </div>
     <div className={`claim-workspace${desktop && active ? " has-detail" : ""}`}>
     {desktop ? <div className="claim-table-wrap"><table ref={table} className={`claim-table${reviewing ? "" : " is-readonly"}`} aria-label="Items & claims">
@@ -317,11 +332,9 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
         items.forEach((item, index) => {
           removedAt(index);
           if (!displayed.includes(item)) return;
-          const selected = parse(selection[item.id] ?? "");
+          const { selected, room, free, pending, removing } = picks[item.id];
           const myClaim = item.claims.find((claim) => claim.userId === own?.userId);
           const state = attention[item.id];
-          const free = selected && lessOrEqual(selected, room(item)) ? subtract(room(item), selected) : selected ? zero : room(item);
-          const pending = selected && (!myClaim || text(selected) !== `${myClaim.numerator}/${myClaim.denominator}`);
           rows.push(<tr key={item.id} data-item={item.id} aria-label={item.name} aria-current={activeId === item.id ? "true" : undefined}
             className={state?.over || state?.invalid ? "is-over" : state && needsReview(state) ? "is-review" : undefined}
             onFocus={() => setFocusedId(item.id)} onClick={(event) => {
@@ -334,18 +347,19 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
                 {state?.over && <span className="claim-left is-over">Over by {shortText(state.over.by)}</span>}
               </span></button></td>
             <td className="claim-table-left claim-table-cost">{money(item.finalCents)}</td>
-            {!active && <td className="claim-table-left"><span role="img" aria-label={`${item.name}: ${text(subtract(one, room(item)))} claimed by others${selected ? `; ${text(selected)} picked by you` : ""}; ${text(free)} free`}>
+            {!active && <td className="claim-table-left"><span role="img" aria-label={`${item.name}: ${text(subtract(one, room))} claimed by others${selected ? `; ${text(selected)} picked by you` : ""}; ${text(free)} free`}>
               <ItemPortionBar item={item} participants={bill.participants} ownId={own?.userId} mine={selected} changes={changes} /></span>
               <span className="claim-table-legend"><span className="claim-avatars">{item.claims.map((claim) => {
                 const person = bill.participants.find((p) => p.userId === claim.userId);
-                return person && <span key={claim.userId} title={`${memberName(person)}: ${claim.numerator}/${claim.denominator}${claim.confirmedAt ? "" : " · reserved, needs reconfirmation"}`}><Avatar name={person.displayName} username={person.username} imageUrl={person.imageUrl} fallbackImageUrl={person.fallbackImageUrl} small /></span>;
-              })}</span>{shortText(free)} free</span>
+                return person && <span key={claim.userId} title={`${memberName(person)}: ${claim.numerator}/${claim.denominator}${claim.confirmedAt ? "" : " · reserved"}`}><Avatar name={person.displayName} username={person.username} imageUrl={person.imageUrl} fallbackImageUrl={person.fallbackImageUrl} small /></span>;
+              })}</span>{freeLabel(item)}</span>
             </td>}
             {reviewing && <td className="claim-inline-options">{portionChoices(item, true)}</td>}
             <td className="claim-table-amount"><strong>{selected ? money(cost(item.finalCents, selected)) : "—"}</strong>{selected && <span className="sr-only">Your portion {text(selected)}</span>}
               {state?.over ? <small className="claim-left is-over">Over by {shortText(state.over.by)}</small>
-                : pending ? <small>not submitted</small> : myClaim && !myClaim.confirmedAt ? <small>reserved · reconfirm</small> : null}
-              {reviewing && selected && <button type="button" className="claim-table-remove" onClick={() => choose(item, "")}>Remove<span className="sr-only"> claim for {item.name}</span></button>}
+                : removing ? <><small>Removal pending</small>{undo(item)}</>
+                : pending ? <small>not submitted</small> : myClaim && !myClaim.confirmedAt ? <small>{reviewing ? "reserved · reconfirm" : "reserved"}</small> : null}
+              {reviewing && selected && <button type="button" className="claim-table-remove" disabled={busy} onClick={() => choose(item, "")}>Remove<span className="sr-only"> claim for {item.name}</span></button>}
             </td>
           </tr>);
         });
@@ -353,7 +367,7 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
         return rows;
       })()}</tbody>
     </table>{!displayed.length && <p className="receipt-list-empty">No items in this filter.</p>}
-      <p className="claim-table-help">↑ / ↓ or J / K to focus a row · 1–7 to pick a portion · Enter for details · Esc to close</p>
+      <p className="claim-table-help">↑ / ↓ or J / K to focus a row · {reviewing && "1–7 to pick a portion · "}Enter for details · Esc to close</p>
     </div> : <div className="receipt-item-list claim-list">
       {(() => {
         const rows: ReactNode[] = [];
@@ -363,27 +377,29 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
           removedAt(index);
           if (!displayed.includes(item)) return;
           const myClaim = item.claims.find((c) => c.userId === own?.userId);
-          const selected = parse(selection[item.id] ?? "");
+          const { selected, room, free, pending, removing } = picks[item.id];
           const state = attention[item.id];
-          const free = selected ? (lessOrEqual(selected, room(item)) ? subtract(room(item), selected) : zero) : room(item);
           const tone = state?.over || state?.invalid ? " is-over" : state && needsReview(state) ? " is-review" : "";
           rows.push(<ReceiptItemRow key={item.id} item={item} mode="claim" selected={activeId === item.id} onOpen={() => open(item)} className={tone}
             accessibleLabel={`View ${item.name} · ${money(item.finalCents)}`}
             badges={<>
               {state && <AttentionBadges attention={state} initiatorName={initiatorName} />}
-              {myClaim && <span className={`receipt-badge${myClaim.confirmedAt ? "" : " receipt-badge-warning"}`}>{myClaim.confirmedAt ? "Your claim" : "Your reservation · reconfirm"}</span>}
-              {item.claims.some((claim) => !claim.confirmedAt) && <span className="receipt-badge receipt-badge-warning">Reserved · needs reconfirmation</span>}
+              {removing ? <span className="receipt-badge receipt-badge-warning">Removal pending</span>
+                : pending ? <span className="receipt-badge">Selected</span>
+                : myClaim && <span className={`receipt-badge${myClaim.confirmedAt ? "" : " receipt-badge-warning"}`}>{myClaim.confirmedAt ? "Your claim" : reviewing ? "Your reservation · reconfirm" : "Your reservation"}</span>}
+              {item.claims.some((claim) => !claim.confirmedAt && claim.userId !== own?.userId) && <span className="receipt-badge receipt-badge-warning">Reserved</span>}
             </>}
+            actions={removing && undo(item)}
             secondary={<span className="claim-row-details">
               <span className="claim-avatars">{item.claims.map((claim) => {
                 const participant = bill.participants.find((p) => p.userId === claim.userId);
-                return participant && <span key={claim.userId} className={claim.confirmedAt ? "" : "claim-reserved-avatar"} title={`${memberName(participant)}: ${text(fraction(BigInt(claim.numerator), BigInt(claim.denominator)))} · ${claim.confirmedAt ? "confirmed" : "reserved, needs reconfirmation"}`}><Avatar name={participant.displayName} username={participant.username} imageUrl={participant.imageUrl} fallbackImageUrl={participant.fallbackImageUrl} small /></span>;
+                return participant && <span key={claim.userId} className={claim.confirmedAt ? "" : "claim-reserved-avatar"} title={`${memberName(participant)}: ${text(fraction(BigInt(claim.numerator), BigInt(claim.denominator)))} · ${claim.confirmedAt ? "confirmed" : "reserved"}`}><Avatar name={participant.displayName} username={participant.username} imageUrl={participant.imageUrl} fallbackImageUrl={participant.fallbackImageUrl} small /></span>;
               })}</span>
-              <span className="claim-meter" role="img" aria-label={`${text(subtract(one, room(item)))} claimed by others${selected ? `; ${text(selected)} picked by you` : ""}; ${text(free)} free`}>
+              <span className="claim-meter" role="img" aria-label={`${text(subtract(one, room))} claimed by others${selected ? `; ${text(selected)} picked by you` : ""}; ${text(free)} free`}>
                 <ItemPortionBar item={item} participants={bill.participants} ownId={own?.userId} mine={selected} changes={changes} />
               </span>
-              {state?.over ? <span className="claim-left is-over">Over by {shortText(state.over.by)}</span> : <span className="claim-left">{shortText(free)} left</span>}
-              {selected && <strong className="claim-mine">Your portion {text(selected)}{myClaim && !myClaim.confirmedAt ? " · reserved" : myClaim && text(selected) !== `${myClaim.numerator}/${myClaim.denominator}` ? " · not submitted" : !myClaim ? " · not submitted" : ""}</strong>}
+              {state?.over ? <span className="claim-left is-over">Over by {shortText(state.over.by)}</span> : <span className="claim-left">{freeLabel(item)}</span>}
+              {selected && <strong className="claim-mine">Your portion {text(selected)}{pending ? ` · ${money(cost(item.finalCents, selected))} · not submitted` : myClaim && !myClaim.confirmedAt ? " · reserved" : ""}</strong>}
             </span>} />);
         });
         removedAt(-1);
@@ -391,41 +407,52 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
       })()}
       {!displayed.length && !(reviewing && review.removed.length) && <p className="receipt-list-empty">No items in this filter.</p>}
     </div>}
-    {active && <ClaimDetail desktop={desktop} title={active.name} kicker={sequence.length > 1 && position >= 0 ? `CLAIM AN ITEM · ${position + 1} OF ${sequence.length}` : "CLAIM AN ITEM"}
-      className="receipt-sheet claim-sheet" closeLabel="Close claim" close={closeItem} headingRef={heading}
+    {active && <ClaimDetail desktop={desktop} title={active.name} kicker={sequence.length > 1 && position >= 0 ? `${kicker} · ${position + 1} OF ${sequence.length}` : kicker}
+      className="receipt-sheet claim-sheet" closeLabel={reviewing ? "Close claim" : "Close item"} close={closeItem} headingRef={heading}
       actions={sequence.length > 1 && <div className="claim-sheet-nav">
         <button type="button" className="icon-button" aria-label="Previous item" aria-keyshortcuts="ArrowLeft" aria-disabled={!previousId} onClick={() => navigateToItem(previousId)}><Icon name="left" size={18} /></button>
         <button type="button" className="icon-button" aria-label="Next item" aria-keyshortcuts="ArrowRight" aria-disabled={!nextId} onClick={() => navigateToItem(nextId)}><Icon name="right" size={18} /></button>
       </div>}>
       <p className="sr-only" aria-live="polite" aria-atomic="true">{announcement}</p>
       <div className="receipt-sheet-content" key={active.id}>
-        {reviewing && <SheetNotices item={active} attention={attention[active.id]} mine={parse(selection[active.id] ?? "")}
+        {reviewing && <SheetNotices item={active} attention={attention[active.id]} mine={picks[active.id].selected}
           isNew={opened?.id === active.id && opened.isNew} reviewed={reviewedHere === active.id}
           initiatorName={initiatorName} seen={() => seenNewPrice(active)} />}
+        <div className="claim-price">
+          <span>{money(active.amountCents)} printed
+            {!active.manualFinal && active.allocatedTaxCents != null && (bill.receipt?.pricesIncludeTax
+              ? " · Tax included" : active.allocatedTaxCents ? ` · ${money(active.allocatedTaxCents)} tax` : " · No tax")}
+          </span>
+          <strong>{money(active.finalCents)} final</strong>
+        </div>
         {bill.photo && page && region && region.pageNumber === 1 && <ReceiptLinePhoto id={bill.photo.draftId} version={0} page={page} polygon={region.polygon} subject={active.name}
           fallback={<ReceiptPhoto id={bill.photo.draftId} subject={active.name} />} />}
-        <div className="receipt-original-text"><span className="eyebrow">ON THE RECEIPT</span><p>{active.originalText || "Manually added item"}</p></div>
-        <div><span className="eyebrow">HOW THIS COST WAS CALCULATED</span>
+        {reviewing && own ? <div className="claim-options">
+          <strong className="claim-availability">{availability(picks[active.id].room)}</strong>
+          <ClaimPortion item={active} participants={bill.participants} ownId={own.userId} mine={picks[active.id].selected}
+            changes={changes} over={activeOver ?? null} />
+          {portionChoices(active)}
+          {picks[active.id].removing ? <div className="claim-removal">
+            <span>Removal pending. Your saved portion stays in place until you confirm.</span>
+            <Button variant="secondary" disabled={busy} onClick={() => change(active.id, picks[active.id].saved)}>Undo</Button>
+          </div> : picks[active.id].selected && <Button variant="text" className="claim-remove" disabled={busy} onClick={() => choose(active, "")}>Remove my claim</Button>}
+        </div> : <SavedPortions bill={bill} item={active} />}
+        <details className="claim-calculation" open={!reviewing}>
+          <summary>How the price was calculated</summary>
           {active.manualFinal === true ? <p>Set manually by {memberName(bill.participants.find((p) => p.userId === bill.initiatorId))}</p>
             : !bill.receipt || active.manualFinal == null || active.allocatedDiscountCents == null || active.allocatedTaxCents == null || active.allocatedExtraCents == null ? <p>Cost calculation not available for this older bill.</p>
               : <dl className="receipt-cost-breakdown">
                 <div><dt>Printed price</dt><dd>{money(active.amountCents)}</dd></div>
-                <div><dt>Own discount</dt><dd>−{money(active.discountCents)}</dd></div>
-                <div><dt>Receipt discount share</dt><dd>−{money(active.allocatedDiscountCents)}</dd></div>
+                <div><dt>Own discount</dt><dd>{signed(0 - active.discountCents)}</dd></div>
+                <div><dt>Receipt discount share</dt><dd>{signed(0 - active.allocatedDiscountCents)}</dd></div>
                 <div><dt>Tax share</dt><dd>{money(active.allocatedTaxCents)}</dd></div>
                 <div><dt>Other adjustments share</dt><dd>{signed(active.allocatedExtraCents)}</dd></div>
                 <div className="receipt-final-cost"><dt>Final cost</dt><dd>{money(active.finalCents)}</dd></div>
               </dl>}
-        </div>
-        {/* Like the draft editor, a located item shows its highlighted line instead of the whole receipt. */}
+        </details>
+        <div className="receipt-original-text"><span className="eyebrow">ON THE RECEIPT</span><p>{active.originalText || "Manually added item"}</p></div>
         {bill.photo && !(page && region?.pageNumber === 1) && <ReceiptPhoto id={bill.photo.draftId} expired={bill.photo.expired} subject={active.name} />}
-        <p className="receipt-field-help">{text(room(active))} available to you. Other claims and reservations hold the rest. Your choices are not submitted until you confirm.</p>
-        {!terminal && own && <div className="claim-options">
-          <ClaimPortion item={active} participants={bill.participants} ownId={own.userId} mine={parse(selection[active.id] ?? "")}
-            changes={changes} over={activeOver ?? null} />
-          {portionChoices(active)}
-          {!!selection[active.id] && <Button variant="text" className="claim-remove" onClick={() => choose(active, "")}>Remove my claim</Button>}
-        </div>}
+        {!reviewing && <Button onClick={closeItem}>Done</Button>}
       </div>
       {reviewing && (blockers.length > 0 || (opened?.id === active.id && opened.attention)) && (() => {
         const remaining = blockers.filter((blocker) => !(blocker.kind === "item" && blocker.itemId === active.id)).length;
@@ -455,9 +482,9 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
         <Button onClick={() => setSummary(false)}>Done</Button>
       </div>
     </Dialog>}
-    <div className="claim-sticky-footer">
+    {reviewing && <div className="claim-sticky-footer">
       {error && <p role="alert" className="claim-footer-error">{error}</p>}
-      {(review.reviewCount > 0 || review.overCount > 0) && reviewing && <div className="claim-attention-chips">
+      {(review.reviewCount > 0 || review.overCount > 0) && <div className="claim-attention-chips">
         {review.reviewCount > 0 && <button type="button" className="claim-attention-chip is-review"
           onClick={() => goTo(blockers.find((blocker) => blocker.kind === "removed" || blocker.review))}>
           <CircleAlert size={16} aria-hidden="true" />{plural(review.reviewCount, "item changed", "items changed")} — review<ArrowRight size={15} aria-hidden="true" />
@@ -467,11 +494,30 @@ export function ClaimItems({ bill, selection, review, change, acknowledge, dismi
           <CircleAlert size={16} aria-hidden="true" />{plural(review.overCount, "item exceeds", "items exceed")} what's left<ArrowRight size={15} aria-hidden="true" />
         </button>}
       </div>}
-      <button type="button" className="claim-summary-trigger" aria-haspopup="dialog" onClick={() => setSummary(true)}>Receipt summary</button>
-      <output className="claim-share" aria-live="polite">Your share {money(share(items, selection))}</output>
       {confirmAction}
-    </div>
+    </div>}
   </>;
+}
+
+function availability(room: Fraction) {
+  if (room.n === 0n) return "None available";
+  return room.n === room.d ? "All available" : `${shortText(room)} available to you`;
+}
+
+function SavedPortions({ item, bill }: { item: BillItem; bill: Bill }) {
+  return <div className="claim-saved">
+    <h3>{bill.completedAt ? "Confirmed portions" : bill.canceledAt ? "Portions at cancellation" : "Saved portions"}</h3>
+    {item.claims.length ? <dl className="receipt-cost-breakdown">
+      {item.claims.map(claim => {
+        const person = bill.participants.find(p => p.userId === claim.userId);
+        const portion = fraction(BigInt(claim.numerator), BigInt(claim.denominator));
+        return <div key={claim.userId}>
+          <dt>{memberName(person)}{person?.isCurrentUser && " (you)"} · {shortText(portion)}{!claim.confirmedAt && " · reserved"}</dt>
+          <dd>{money(cost(item.finalCents, portion))}</dd>
+        </div>;
+      })}
+    </dl> : <p>No portions saved.</p>}
+  </div>;
 }
 
 function PriceChange({ from, to }: { from: number; to: number }) {

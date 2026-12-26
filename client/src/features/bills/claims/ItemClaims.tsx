@@ -1,5 +1,5 @@
-import { parseClaimInput } from '../../../shared/fractions';
-import { useState } from "react";
+import { useLayoutEffect, useState } from "react";
+import { blockRouteNavigation, replaceRoute } from "../../../shared/browser/route";
 import { BillApiError } from "../../../shared/api/bill-error";
 import { useBillApi } from "../api";
 import { type Bill, type ItemConflicts } from "@share-tally/domain/contracts/bills";
@@ -7,12 +7,16 @@ import { correctionInput, useReceiptApi } from "../../receipts/api";
 import { type BillItem, type LegacyCorrectionItem, type ReceiptCorrectionItem, type ReviewedItem } from "@share-tally/domain/contracts/receipts";
 import { previewCorrection } from "./receipt-correction";
 import { ClaimItems } from "./ClaimItems";
-import { claimAvailabilityMessage } from "./claim-fractions";
-import { fromParts, shortText } from "../../../shared/fractions";
+import { ShareTicket } from "../BillOverview";
+import { itemPicks, mergeSavedClaims } from "./claim-availability";
+import { claimAvailabilityMessage, share } from "./claim-fractions";
+import { fromParts, parseClaimInput, shortText } from "../../../shared/fractions";
+import { money } from "../../../shared/money";
 import { acknowledge, claimReview, knownOf, reviewedFor, seenOf, type SeenItem } from "./claim-review";
 import { ReceiptReviewItems } from "../../receipts/review/ReceiptReview";
 import { LegacyItemEditor } from "./LegacyItemEditor";
 import { Button } from "../../../shared/ui/Button";
+import Dialog from "../../../shared/ui/Dialog";
 import { errorMessage } from "../../../shared/api/error-message";
 
 function reviewedItems(items: { id: string; version: number }[] = []): ReviewedItem[] {
@@ -43,15 +47,15 @@ export function ItemClaims({
   const api = useReceiptApi();
   const billApi = useBillApi();
   const own = bill.participants.find((p) => p.isCurrentUser);
-  const [selection, setSelection] = useState<Record<string, string>>(() =>
-    Object.fromEntries(
-      (bill.items ?? []).flatMap((i) =>
-        i.claims
-          .filter((c) => c.userId === own?.userId)
-          .map((c) => [i.id, `${c.numerator}/${c.denominator}`]),
-      ),
-    ),
-  );
+  const terminal = !!(bill.completedAt || bill.canceledAt);
+  const editable = !terminal && !!own;
+  const items = bill.items ?? [];
+  const [draft, setDraft] = useState(() => mergeSavedClaims(items, own?.userId));
+  const selection = editable ? draft : mergeSavedClaims(items, own?.userId);
+  const picks = itemPicks(items, own?.userId, selection);
+  const dirty = Object.values(picks).some(pick => pick.pending);
+  const hasPicks = Object.values(picks).some(pick => pick.selected);
+  const selectedCents = share(items, selection);
   // Acknowledged per item. Only the participant's own look at an item, a pick, or a save
   // that the server checked against every version may advance an entry.
   const [seen, setSeen] = useState<SeenItem[]>(() => (bill.items ?? []).map(seenOf));
@@ -61,6 +65,7 @@ export function ItemClaims({
   if (bill.items !== knownFrom) {
     setKnownFrom(bill.items);
     setKnown((current) => ({ ...current, ...knownOf(bill.items ?? []) }));
+    setDraft(editable ? mergeSavedClaims(items, own?.userId, knownFrom, draft) : selection);
   }
   // Items the server said ran out when Confirm was rejected; cleared as each pick changes.
   const [conflicts, setConflicts] = useState<string[]>([]);
@@ -71,8 +76,9 @@ export function ItemClaims({
   // The items as the editor opened them: edits and their versions are judged
   // against this, not against live updates that arrive while editing.
   const [editBase, setEditBase] = useState<BillItem[]>([]);
-  const terminal = !!(bill.completedAt || bill.canceledAt);
   const review = claimReview({ items: bill.items ?? [], ownId: own?.userId, selection, seen, known, conflicts });
+  const disabled = busy || review.blockers.length > 0;
+  const needsConfirmation = !own?.confirmedAt || dirty || review.blockers.length > 0;
   async function perform(action: () => Promise<{ bill: Bill }>, markAllReviewed: boolean) {
     setBusy(true);
     setError("");
@@ -85,7 +91,7 @@ export function ItemClaims({
       // a whole-list save removed those items itself.
       if (markAllReviewed) {
         setSeen((result.bill.items ?? []).map(seenOf));
-        setSelection(current => Object.fromEntries(Object.entries(current)
+        setDraft(current => Object.fromEntries(Object.entries(current)
           .filter(([id]) => result.bill.items?.some(item => item.id === id))));
       }
       setConflicts([]);
@@ -158,6 +164,7 @@ export function ItemClaims({
     }
   }
   function confirm() {
+    if (!editable || disabled) return;
     try {
       const claims = Object.entries(selection)
         .filter(([, text]) => text.trim())
@@ -174,23 +181,30 @@ export function ItemClaims({
       setError(errorMessage(e));
     }
   }
-  return (
-    <section className="item-claims">
-      <h2>Items & claims</h2>
-      <ClaimItems bill={bill} selection={selection} review={review} change={(id, value) => {
-        setSelection((current) => ({ ...current, [id]: value }));
+  return <>
+    <ShareTicket bill={bill} own={own} needsAmountCorrection={false} pendingCents={dirty ? selectedCents : undefined} />
+    <div className="bill-claims"><section className="item-claims">
+      <ClaimItems bill={bill} picks={picks} review={review} change={(id, value) => {
+        setDraft((current) => ({ ...current, [id]: value }));
         // Changing a pick the server rejected answers that rejection.
         if (conflicts.includes(id)) {
           setConflicts((current) => current.filter((entry) => entry !== id));
           setError("");
         }
-      }} dismissRemoved={(id) => setSelection((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))}
+      }} dismissRemoved={(id) => setDraft((current) => Object.fromEntries(Object.entries(current).filter(([key]) => key !== id)))}
         acknowledge={(item) => setSeen((current) => acknowledge(current, item))}
-        busy={busy} terminal={terminal} error={error}
-        confirmAction={!terminal && own ? <Button disabled={busy || review.blockers.length > 0} onClick={confirm}>
-          {busy ? "Saving…" : Object.values(selection).some((value) => value.trim())
-            ? "Confirm my item claims" : "Confirm I purchased nothing"}
-        </Button> : null} />
+        busy={busy} reviewing={editable} error={editable ? error : ""}
+        confirmAction={editable && <>
+          <output className="claim-share" aria-live="polite">
+            {dirty ? `Selected · ${money(selectedCents)} · Not confirmed`
+              : own.confirmedAt ? `Confirmed · ${money(own.amountCents ?? 0)}`
+              : hasPicks ? `Saved portions · ${money(selectedCents)} · Reconfirm` : "No picks yet"}
+          </output>
+          {needsConfirmation && (hasPicks ? <Button disabled={disabled} onClick={confirm}>
+            {busy ? "Saving…" : "Confirm my item claims"}
+          </Button> : <NoPurchase disabled={disabled} busy={busy} removing={dirty} confirm={confirm} />)}
+        </>} />
+      {(busy || dirty) && <ClaimExitGuard busy={busy} />}
       {!terminal && own?.userId === bill.initiatorId && (
         <>
           <Button
@@ -242,6 +256,51 @@ export function ItemClaims({
           )}
         </>
       )}
-    </section>
-  );
+    </section></div>
+  </>;
+}
+
+function NoPurchase({ disabled, busy, removing, confirm }: {
+  disabled: boolean; busy: boolean; removing: boolean; confirm: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <Button variant="secondary" disabled={disabled} onClick={() => setOpen(true)}>
+      {busy ? "Saving…" : "I purchased nothing"}
+    </Button>
+    {open && <Dialog title="Confirm a $0.00 share?" kicker="NO PURCHASE" close={() => setOpen(false)}>
+      <p>Only confirm if you took nothing home. {removing && "This removes all your saved portions. "}
+        The group still needs to claim any remaining items.</p>
+      <div className="dialog-actions">
+        <Button onClick={() => setOpen(false)}>Back to items</Button>
+        <Button variant="secondary" disabled={disabled} onClick={() => { setOpen(false); confirm(); }}>
+          Confirm I purchased nothing
+        </Button>
+      </div>
+    </Dialog>}
+  </>;
+}
+
+function ClaimExitGuard({ busy }: { busy: boolean }) {
+  const [prompt, setPrompt] = useState<{ discard: () => void } | null>(null);
+  useLayoutEffect(() => {
+    const unblock = blockRouteNavigation(busy ? "busy" : destination => {
+      setPrompt({ discard: () => { unblock(); replaceRoute(destination); } });
+      return true;
+    });
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => { unblock(); window.removeEventListener("beforeunload", warn); };
+  }, [busy]);
+  if (!prompt || busy) return null;
+  return <Dialog title="Discard your selections?" kicker="UNSAVED CLAIMS" close={() => setPrompt(null)}>
+    <p>Leaving discards your unconfirmed selections. Your saved claims stay the same.</p>
+    <div className="dialog-actions">
+      <Button onClick={() => setPrompt(null)}>Stay</Button>
+      <Button variant="secondary" className="bill-danger" onClick={prompt.discard}>Discard selections</Button>
+    </div>
+  </Dialog>;
 }

@@ -100,7 +100,10 @@ async function itemClaims(env) {
     probe.remove();
     return position;
   }), "static");
-  await expect(claimSheet(alice)).toContainText("Printed price");
+  await expect(claimSheet(alice)).toContainText("All available");
+  await claimSheet(alice).getByText("How the price was calculated", { exact: true }).click();
+  await expect(claimSheet(alice).getByText("Printed price", { exact: true })).toBeVisible();
+  await expect(claimSheet(alice)).not.toContainText("−$0.00");
   await expect(claimSheet(alice)).toContainText("Receipt discount share");
   await expect(claimSheet(alice)).toContainText("Tax share");
   await expect(claimSheet(alice)).toContainText("Other adjustments share");
@@ -119,7 +122,7 @@ async function itemClaims(env) {
   await expect(itemOption(alice, "1/3 · $1.00")).toHaveCount(0);
   await itemOption(alice, "Even · 1/3 · $1.00").click();
   await expect(itemOption(alice, "Even · 1/3 · $1.00")).toHaveAttribute("aria-pressed", "true");
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $1.00");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $1.00");
   await reopenApples();
   await expect(itemOption(alice, "Even · 1/3 · $1.00")).toHaveAttribute("aria-pressed", "true");
   await itemOption(alice, "All of it · $3.00").click();
@@ -135,7 +138,7 @@ async function itemClaims(env) {
   await itemOption(alice, "Custom · 1/3 · $1.00").click();
   await alice.getByLabel("Custom fraction", { exact: true }).fill("4/5");
   await itemOption(alice, "Use custom fraction").click();
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $2.40");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $2.40");
   await reopenApples();
   await expect(itemOption(alice, "Custom · 4/5 · $2.40")).toHaveAttribute("aria-pressed", "true");
   await itemOption(alice, "Even · 1/3 · $1.00").click();
@@ -143,14 +146,14 @@ async function itemClaims(env) {
   await expect(itemOption(alice, "Even · 1/3 · $1.00")).toHaveAttribute("aria-pressed", "true");
   await expect(itemOption(alice, "Custom · 4/5 · $2.40")).toHaveAttribute("aria-pressed", "false");
   await expect(claimSheet(alice).locator(".claim-portion")).toContainText("$1.001/3 of $3.00");
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $1.00");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $1.00");
   await expect.poll(async () => (await api(`/bills/${billId}`)).bill.items[0].claims.length).toBe(0);
   // Removing a claim stays on the item. Alice's page keeps a fake clock from here on, so each
   // pause that must not advance is run through without real sleeps.
   await alice.clock.install();
   await alice.clock.pauseAt(await alice.evaluate(() => Date.now() + 1000));
   await claimSheet(alice).getByRole("button", { name: "Remove my claim", exact: true }).click();
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $0.00");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("No picks yet");
   await alice.clock.runFor(700);
   await expect(claimSheet(alice)).toBeVisible();
   await alice.clock.resume();
@@ -175,12 +178,45 @@ async function itemClaims(env) {
   await expect(itemAction).toBeVisible();
   await itemAction.click();
   await expect(bob).toHaveURL(`${base}#/bills/${billId}`);
-  await bob.getByRole("button", { name: "View Apples · $3.00", exact: true }).click();
+  const applesRow = bob.getByRole("button", { name: "View Apples · $3.00", exact: true });
+  await expect(applesRow).toBeInViewport({ ratio: 1 });
+  const footer = bob.locator(".claim-sticky-footer");
+  const appleBox = await applesRow.boundingBox();
+  assert.ok(appleBox.y + appleBox.height <= (await footer.boundingBox()).y, "A whole item is visible above the footer on arrival");
+  await bob.getByRole("button", { name: "I purchased nothing", exact: true }).click();
+  await bob.getByRole("button", { name: "Back to items", exact: true }).click();
+  assert.equal((await api(`/bills/${billId}`)).bill.confirmedCount, 1);
+  await applesRow.click();
+  await itemOption(bob, "Even · 1/3 · $1.00").click();
+  await expect(claimSheet(bob)).toBeHidden();
+  const ticket = bob.getByRole("region", { name: "Your share", exact: true });
+  await expect(ticket).toContainText("Selected");
+  await expect(ticket).toContainText("$1.00");
+  await expect(ticket).not.toContainText("No picks yet");
+  await bob.getByRole("link", { name: "Group bills" }).click();
+  const leave = bob.getByRole("dialog", { name: "Discard your selections?" });
+  await leave.getByRole("button", { name: "Stay", exact: true }).click();
+  await expect(footer).toContainText("Selected · $1.00 · Not confirmed");
+  await bob.getByRole("link", { name: "ShareTally home" }).click();
+  await leave.getByRole("button", { name: "Discard selections" }).click();
+  await expect(itemAction).toBeVisible();
+  await itemAction.click();
+  await expect(footer).toContainText("No picks yet");
+  await applesRow.click();
   await itemOption(bob, "Even · 1/3 · $1.00").click();
   await expect(claimSheet(bob)).toBeHidden();
   await bob.getByRole("button", { name: "Confirm my item claims" }).click();
   await expect(bob.locator(".claim-list .receipt-row-badges").first()).toContainText("Your claim");
-  await expect(alice.getByRole("button", { name: "Confirm my item claims" })).toBeEnabled();
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Confirmed ·");
+  await expect(alice.getByRole("button", { name: "Confirm my item claims" })).toHaveCount(0);
+  await applesRow.click();
+  await claimSheet(bob).getByRole("button", { name: "Remove my claim" }).click();
+  await claimSheet(bob).getByRole("button", { name: "Close claim" }).click();
+  await expect(applesRow).toContainText("Removal pending");
+  await expect(ticket).toContainText("Your confirmed share is still $1.00");
+  await bob.getByRole("button", { name: "Undo removal of Apples" }).click();
+  await expect(footer).toContainText("Confirmed · $1.00");
+  await expect(applesRow).not.toContainText("Removal pending");
   // Bob's claim is not a change Alice has to review.
   await expect(alice.locator(".claim-attention-chips")).toHaveCount(0);
   await alice.getByRole("button", { name: "Edit items & prices" }).click();
@@ -285,6 +321,9 @@ async function claimControls(env) {
     await alice.getByRole("button", { name: `View ${title} · $1.00`, exact: true }).click();
     await expect(itemOption(alice, expectedEven, title)).toHaveAttribute("aria-pressed", "true");
     await alice.getByRole("button", { name: "Close claim", exact: true }).click();
+    await alice.getByRole("link", { name: "Group bills" }).click();
+    await alice.getByRole("button", { name: "Discard selections" }).click();
+    await expect(alice).toHaveURL(`${base}#/group-bills/${group.id}`);
   };
   await assertItemChoiceCount(1, "Solo choice", "Even · All · $1.00", "All of it · $1.00", []);
   await assertItemChoiceCount(2, "Pair choice", "Even · 1/2 · $0.50", "1/2 · $0.50", ["All of it · $1.00"]);
@@ -364,16 +403,17 @@ async function claimControls(env) {
   await expect(controlSheet).toBeVisible();
   const customChoice = () => itemOption(alice, "Custom · 1/4 · $0.75");
   await expect(customChoice()).toHaveAttribute("aria-pressed", "true");
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $0.75");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $0.75");
   await itemOption(alice, "Even · 1/3 · $1.00").click();
   await expect(claimSheet(alice, "Milk")).toBeVisible();
   await navButton("Previous item", "Milk").click();
   await expect(itemOption(alice, "Even · 1/3 · $1.00")).toHaveAttribute("aria-pressed", "true");
   await expect(customChoice()).toHaveAttribute("aria-pressed", "false");
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $1.00");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $1.00");
   await navButton("Next item", "Apples").click();
   await itemOption(alice, "All of it · $2.00", "Milk").click();
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $3.00");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $3.00");
+  await expect(filters).toContainText("Unclaimed (0)");
   await expect(claimSheet(alice, "Milk")).toBeHidden();
   await alice.getByRole("button", { name: "Confirm my item claims" }).click();
   await expect.poll(async () => (await api(`/bills/${controlBill.id}`)).bill.items[1].claims.length).toBe(1);
@@ -412,6 +452,9 @@ async function claimAutoAdvance(env) {
     claims: [{ itemId: skipItems[1].id, numerator: 1, denominator: 1 }],
   });
   await alice.goto(`${base}#/bills/${skipBill.id}`);
+  await expect(alice.getByRole("button", { name: "Unclaimed (2)" })).toHaveAttribute("aria-pressed", "true");
+  await expect(alice.getByRole("button", { name: /View Taken rice/ })).toHaveCount(0);
+  await alice.getByRole("button", { name: "All (3)" }).click();
   await alice.getByRole("button", { name: "View Bananas · $1.00", exact: true }).click();
   // Stop time so the pause before advancing can be measured.
   await alice.clock.pauseAt(await alice.evaluate(() => Date.now() + 1000));
@@ -455,7 +498,7 @@ async function claimAutoAdvance(env) {
   await itemOption(alice, "Even · 1/2 · $0.50", "Yogurt").click();
   await navButton("Previous item", "Yogurt").click();
   await alice.clock.runFor(700);
-  await expect(claimSheet(alice, "Taken rice")).toContainText("0/1 available to you");
+  await expect(claimSheet(alice, "Taken rice")).toContainText("None available");
   await alice.clock.resume();
   await expect(claimSheet(alice, "Taken rice").locator("[aria-live]")).toHaveText("Taken rice, item 2 of 3");
   // Arrow keys keep working after the focused portion button is replaced by the next item.
@@ -467,7 +510,7 @@ async function claimAutoAdvance(env) {
   await expect(claimSheet(alice, "Yogurt")).toBeVisible();
   await itemOption(alice, "All of it · $1.00", "Yogurt").click();
   await expect(claimSheet(alice, "Yogurt")).toBeHidden();
-  await expect(alice.locator(".claim-sticky-footer")).toContainText("Your share $2.00");
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Selected · $2.00");
   // Picking the same portion again still moves on.
   await alice.getByRole("button", { name: "View Yogurt · $1.00", exact: true }).click();
   await itemOption(alice, "All of it · $1.00", "Yogurt").click();
@@ -914,15 +957,12 @@ async function claimReceiptPhoto(env) {
     await alice.getByRole("button", { name: "View Apples · $10.00", exact: true }).click();
     const sheet = claimSheet(alice);
     await expect(sheet.getByRole("img", { name: "Highlighted receipt line", exact: true })).toHaveAttribute("points", "30,100 180,100 180,140 30,140");
-    // The mobile sheet shows the counter and Previous and Next too. Next keeps its 32px circle,
-    // and a tap just outside the circle still reaches it.
     await expect(sheet).toContainText("CLAIM AN ITEM · 1 OF 3");
-    const mobileNext = sheet.getByRole("button", { name: "Next item", exact: true });
-    await expect(mobileNext).toBeVisible();
-    const nextBox = await mobileNext.boundingBox();
-    assert.equal(Math.round(nextBox.width), 32);
-    assert.equal(await alice.evaluate(({ x, y }) => document.elementFromPoint(x, y)?.closest("button")?.getAttribute("aria-label"),
-      { x: nextBox.x - 4, y: nextBox.y + nextBox.height / 2 }), "Next item");
+    for (const name of ["Previous item", "Next item", "Close claim"]) {
+      const box = await sheet.getByRole("button", { name, exact: true }).boundingBox();
+      assert.ok(box.width >= 44 && box.height >= 44, name + " fits a finger");
+    }
+    await expect(itemOption(alice, "1/2 · $5.00")).toBeInViewport({ ratio: 1 });
     await expect(sheet.getByRole("button", { name: "View receipt photo", exact: true })).toHaveCount(0);
     const lineButton = sheet.getByRole("button", { name: /View whole receipt/ });
     await expect(lineButton).toBeVisible();
@@ -937,7 +977,7 @@ async function claimReceiptPhoto(env) {
     await alice.keyboard.press("ArrowLeft");
     await expect(selectedFraction).toHaveAttribute("aria-pressed", "true");
     const selectedShare = alice.locator(".claim-sticky-footer");
-    await expect(selectedShare).toContainText("Your share $5.00");
+    await expect(selectedShare).toContainText("Selected · $5.00");
     // Touching the photo right after picking cancels the pending advance. Both happen in one task,
     // so the advance cannot fire between them however slow the machine is.
     await alice.clock.pauseAt(await alice.evaluate(() => Date.now() + 1000));
@@ -1040,7 +1080,7 @@ async function claimReceiptPhoto(env) {
     await expect(viewer).toHaveCount(0);
     await expect(sheet).toBeVisible();
     await expect(selectedFraction).toHaveAttribute("aria-pressed", "true");
-    await expect(selectedShare).toContainText("Your share $5.00");
+    await expect(selectedShare).toContainText("Selected · $5.00");
     await expect(lineButton).toBeFocused();
     await lineButton.click();
     await expect(viewer).toBeVisible();
@@ -1054,8 +1094,8 @@ async function claimReceiptPhoto(env) {
     await expect(sheet).toBeVisible();
     await expect(selectedFraction).toHaveAttribute("aria-pressed", "true");
     await alice.getByRole("button", { name: "Close claim", exact: true }).click();
-    // The viewer left no history entries behind: the next back leaves the bill as before.
     await alice.goBack();
+    await alice.getByRole("button", { name: "Discard selections" }).click();
     await expect(alice).toHaveURL(beforeBillUrl);
     await alice.goto(`${base}#/bills/${located.id}`);
     // Without a located line, the sheet keeps the whole photo.
