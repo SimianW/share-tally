@@ -58,7 +58,7 @@ export function SplitTotalPanel({ mode, text, setText, update }: {
               else if (mode === "manual") update({ totalCents: null });
             }}
             onBlur={() => {
-              setTouched(true);
+              if (text.trim()) setTouched(true);
               if (typeof total === "number") setText(amountText(total));
             }}
             // Enter would otherwise submit the bill form. An input method
