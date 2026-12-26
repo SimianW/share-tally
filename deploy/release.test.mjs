@@ -18,6 +18,7 @@ async function releaseFixture(t, {
   stallOperation,
   stallResponseBody = false,
   hostileResponse,
+  graphqlFailure,
   cancelResponse = 'success',
 } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'share-tally-release-'))
@@ -73,8 +74,9 @@ async function releaseFixture(t, {
       response.writeHead(401).end(`Unauthorized: ${token}`)
       return
     }
-    if (hostileResponse === 'graphql-error') {
-      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message: token }] }))
+    if (hostileResponse === 'graphql-error' || (graphqlFailure && query.includes(graphqlFailure.operation) && variables.serviceId === graphqlFailure.service)) {
+      const message = graphqlFailure?.message ?? token
+      response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ errors: [{ message, extensions: { detail: token } }] }))
       return
     }
     if (hostileResponse === 'malformed-json') {
@@ -203,6 +205,7 @@ test('a failed API deployment fails the release without changing web', async (t)
   const result = await release.run()
   assert.equal(result.code, 1, result.output)
   assert.equal(result.signal, null)
+  assert.match(result.output, /Railway release failed\. API deployment status \(deployment failed\)\./)
   assert.equal(release.images.has('web-service'), false)
   assert.equal(release.requests.some(({ query }) => query.includes('deploymentCancel')), false)
 })
@@ -222,6 +225,8 @@ test('a rejected cancellation fails the release and warns that the deployment ma
   assert.equal(result.code, 1, result.output)
   assert.equal(result.signal, null)
   assert.match(result.output, /cancellation failed; deployment may still activate/)
+  assert.match(result.output, /API cancellation \(rejected\)/)
+  assert.match(result.output, /Railway release failed\. API deployment status \(deployment timed out\)/)
   assert.equal(result.output.includes(token), false)
   assert.equal(release.images.has('web-service'), false)
 })
@@ -244,6 +249,7 @@ test('a polling error cancels the created API deployment before failing without 
   const release = await releaseFixture(t, { pollError: true })
   const result = await release.run()
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /API deployment status \(GraphQL error\)/)
   assert.equal(result.output.includes(token), false)
   assert.equal(release.images.has('web-service'), false)
   assert.deepEqual(release.requests.filter(({ query }) => query.includes('deploymentCancel')).map(({ variables }) => variables.id), ['api-service-deployment'])
@@ -253,6 +259,7 @@ test('a web timeout cancels only web after the API succeeded', async (t) => {
   const release = await releaseFixture(t, { webStatuses: ['QUEUED'] })
   const result = await release.run({ RAILWAY_DEPLOYMENT_TIMEOUT_MS: '100' })
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /Web deployment status \(deployment timed out\)/)
   assert.equal(release.active.get('api-service'), `ghcr.io/simianw/share-tally-api:${release.sha}`)
   assert.equal(release.active.has('web-service'), false)
   assert.deepEqual(release.requests.filter(({ query }) => query.includes('deploymentCancel')).map(({ variables }) => variables.id), ['web-service-deployment'])
@@ -262,6 +269,7 @@ test('a Railway request that never answers times out and never deploys web', asy
   const release = await releaseFixture(t, { stallOperation: 'serviceInstanceUpdate' })
   const result = await release.run({ RAILWAY_REQUEST_TIMEOUT_MS: '50' })
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /API image update \(request timed out\)/)
   assert.equal(result.signal, null)
   assert.equal(result.elapsed, 50, `Release took ${result.elapsed}ms`)
   assert.equal(release.images.has('web-service'), false)
@@ -271,6 +279,7 @@ test('the API deployment deadline also bounds a stalled status request', async (
   const release = await releaseFixture(t, { stallOperation: 'deployment(' })
   const result = await release.run({ RAILWAY_REQUEST_TIMEOUT_MS: '4000', RAILWAY_DEPLOYMENT_TIMEOUT_MS: '100' })
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /API deployment status \(deployment timed out\)/)
   assert.equal(result.signal, null)
   assert.equal(result.elapsed, 100, `Release took ${result.elapsed}ms`)
   assert.equal(release.images.has('web-service'), false)
@@ -285,12 +294,40 @@ test('a superseded commit exits successfully without contacting Railway', async 
   assert.deepEqual(release.requests, [])
 })
 
+test('a failed Git lookup identifies the step without printing the remote or Git errors', async (t) => {
+  const release = await releaseFixture(t)
+  const result = await release.run({ DRONE_REMOTE_URL: join(release.env.DRONE_REMOTE_URL, token) })
+  assert.equal(result.code, 1, result.output)
+  assert.equal(result.output.trim(), 'Railway release failed. Git main lookup (command failed).')
+  assert.deepEqual(release.requests, [])
+})
+
+for (const [operation, service, message, expected] of [
+  ['projectToken', undefined, 'Project Token not found', 'Token validation (authorization error)'],
+  ['serviceInstanceUpdate', 'api-service', 'Not Authorized', 'API image update (authorization error)'],
+  ['serviceInstanceUpdate', 'web-service', `Not Authorized: ${token}`, 'Web image update (GraphQL error)'],
+  ['serviceInstanceDeployV2', 'api-service', token, 'API deployment request (GraphQL error)'],
+  ['serviceInstanceDeployV2', 'web-service', token, 'Web deployment request (GraphQL error)'],
+]) {
+  test(`reports ${expected} without logging GraphQL details or variables`, async (t) => {
+    const release = await releaseFixture(t, { graphqlFailure: { operation, service, message } })
+    const result = await release.run()
+    assert.equal(result.code, 1, result.output)
+    assert.ok(result.output.includes(`Railway release failed. ${expected}.`), result.output)
+    for (const value of [token, release.sha, 'project-id', 'production-environment', 'api-service', 'web-service']) {
+      assert.equal(result.output.includes(value), false)
+    }
+  })
+}
+
 for (const hostileResponse of ['http-error', 'graphql-error', 'malformed-json', 'deployment-id']) {
   test(`the token never appears in stdout or stderr when Railway echoes it in ${hostileResponse}`, async (t) => {
     const release = await releaseFixture(t, { hostileResponse })
     const result = await release.run()
     assert.equal(result.code, hostileResponse === 'deployment-id' ? 0 : 1)
     assert.equal(result.output.includes(token), false)
+    if (hostileResponse === 'http-error') assert.match(result.output, /Token validation \(HTTP 401\)/)
+    if (hostileResponse === 'malformed-json') assert.match(result.output, /Token validation \(invalid JSON\)/)
   })
 }
 
@@ -299,6 +336,7 @@ test('an unknown deployment status echoing the token fails promptly without expo
   const result = await release.run()
   assert.equal(result.code, 1)
   assert.equal(result.signal, null)
+  assert.match(result.output, /API deployment status \(unknown status\)/)
   assert.equal(result.output.includes(token), false)
   assert.equal(result.elapsed, 0, `Release took ${result.elapsed}ms`)
   assert.equal(release.images.has('web-service'), false)
@@ -308,6 +346,7 @@ test('a token scoped to a different project cannot change either service', async
   const release = await releaseFixture(t)
   const result = await release.run({ RAILWAY_PROJECT_ID: 'wrong-project' })
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /Token validation \(project or environment mismatch\)/)
   assert.equal(release.images.size, 0)
 })
 
@@ -315,6 +354,7 @@ test('missing web configuration fails before changing the API', async (t) => {
   const release = await releaseFixture(t)
   const result = await release.run({ RAILWAY_WEB_SERVICE_ID: '' })
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /Release configuration \(missing setting\)/)
   assert.equal(release.images.size, 0)
 })
 
@@ -330,6 +370,7 @@ test('the request timeout bounds a response body that never finishes', async (t)
   const release = await releaseFixture(t, { stallOperation: 'deployment(', stallResponseBody: true })
   const result = await release.run({ RAILWAY_REQUEST_TIMEOUT_MS: '50' })
   assert.equal(result.code, 1, result.output)
+  assert.match(result.output, /API deployment status \(request timed out\)/)
   assert.equal(result.signal, null)
   assert.equal(result.elapsed, 50, `Release took ${result.elapsed}ms`)
   assert.equal(release.images.has('web-service'), false)
