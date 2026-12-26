@@ -286,7 +286,7 @@ function EditBill({
   // Leaving mid-upload would hide its progress or failure, and a reload could drop the photo.
   useEffect(() => {
     if (!notePhotos.busy) return;
-    const unblock = blockRouteNavigation(() => true);
+    const unblock = blockRouteNavigation("busy");
     const warn = (event: BeforeUnloadEvent) => {
       event.preventDefault();
       event.returnValue = "";

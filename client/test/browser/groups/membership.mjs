@@ -22,6 +22,7 @@ async function checkNoGroups(page, label) {
   const empty = page.getByRole('region', { name: 'Your people, together.' });
   await expect(empty.getByText('Start with a group for your next shared purchase.')).toBeVisible();
   await expect(empty.getByRole('button', { name: 'Create your first group', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'New group', exact: true })).toHaveCount(0);
   await expect(empty).toContainText("Joining friends? Ask them to send you their group's invitation link.");
   await expect(page.getByRole('region', { name: /^Your groups/ })).toHaveCount(0);
   await expect(page.getByRole('heading', { level: 1 })).toHaveText("Hey Member, you're all caught up");
@@ -48,7 +49,7 @@ async function groupRefresh({ pageFor, base }) {
   await checkNoGroups(owner, 'desktop');
   await owner.route('**/api/groups', route => route.request().method() === 'GET'
     ? route.fulfill({ status: 503, json: { error: 'Group list temporarily unavailable.' } }) : route.continue());
-  await owner.getByRole('button', { name: 'New group', exact: true }).click();
+  await owner.getByRole('button', { name: 'Create your first group', exact: true }).click();
   await owner.getByLabel('Group name').fill(name);
   await owner.getByRole('button', { name: 'Create group', exact: true }).click();
   await expect(owner.getByRole('dialog')).toContainText(name);
@@ -98,7 +99,7 @@ async function groupRefresh({ pageFor, base }) {
   // Without a list read the joined group's balance is unknown, so none is shown.
   await expect(homeRow(joiner, name).locator('.home-balance')).toHaveCount(0);
   await joiner.unroute('**/api/groups');
-  await joiner.getByRole('button', { name: 'Refresh', exact: true }).click();
+  await joiner.getByRole('button', { name: 'Refresh groups', exact: true }).click();
   await expect(homeRow(joiner, name)).toHaveCount(1);
   await expect(homeRow(joiner, name)).toContainText('All square Settled');
   console.log('Group refresh regression passed: create/join survive list failure, retry recovers, repeated joins do not duplicate.');
@@ -110,9 +111,9 @@ async function groupInvitations(env) {
   const alice = await pageFor('alice-token', { width: 1280, height: 900 });
   const emojiModuleRequests = watchEmojiData(alice);
   await alice.goto(base);
-  await expect(alice.getByRole('button', { name: 'New group', exact: true })).toBeVisible();
+  await expect(alice.getByRole('button', { name: 'Create your first group', exact: true })).toBeVisible();
   assert.deepEqual(emojiModuleRequests, [], 'Home should not load emoji data modules');
-  await alice.getByRole('button', { name: 'New group', exact: true }).click();
+  await alice.getByRole('button', { name: 'Create your first group', exact: true }).click();
   await alice.getByLabel('Group name').fill('Costco friends');
   await alice.getByRole('button', { name: 'Choose group icon' }).click();
   await alice.getByLabel('Search icons and emoji').fill('coffee');
@@ -423,7 +424,7 @@ async function groupDeletion(env) {
   // Issue #76: owner-only deletion of a cleared group uses its own fixture.
   const deleteOwner = await pageFor('alice-token', { width: 1280, height: 900 });
   await deleteOwner.goto(base);
-  await deleteOwner.getByRole('button', { name: 'New group', exact: true }).first().click();
+  await deleteOwner.getByRole('button', { name: 'New group', exact: true }).click();
   await deleteOwner.getByLabel('Group name').fill('Deletion smoke group');
   await deleteOwner.getByRole('button', { name: 'Create group', exact: true }).click();
   await expect(deleteOwner.getByRole('dialog')).toContainText('Deletion smoke group');

@@ -41,7 +41,7 @@ export function ParticipantPicker({
   members: Member[];
   selected: string[];
   lockedId: string;
-  change: (ids: string[]) => void;
+  change: (ids: string[], justMe: boolean) => void;
   readOnly?: boolean;
   shortcuts?: boolean;
 }) {
@@ -59,10 +59,10 @@ export function ParticipantPicker({
         </span>
         {shortcuts && !readOnly && (
           <span className="people-picker-shortcuts">
-            <button type="button" onClick={() => change(members.map((m) => m.id))}>
+            <button type="button" onClick={() => change(members.map((m) => m.id), false)}>
               Everyone
             </button>
-            <button type="button" onClick={() => change([lockedId])}>
+            <button type="button" onClick={() => change([lockedId], true)}>
               Just me
             </button>
           </span>
@@ -77,7 +77,7 @@ export function ParticipantPicker({
               checked={(!lockSelectedOnly && m.id === lockedId) || selected.includes(m.id)}
               disabled={readOnly || (m.id === lockedId && (!lockSelectedOnly || selected.includes(m.id)))}
               onChange={(e) =>
-                change(e.target.checked ? [...selected, m.id] : selected.filter((id) => id !== m.id))
+                change(e.target.checked ? [...selected, m.id] : selected.filter((id) => id !== m.id), false)
               }
             />
             <Avatar name={m.displayName} username={m.username} small imageUrl={m.imageUrl} fallbackImageUrl={m.fallbackImageUrl} />

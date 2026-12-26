@@ -36,14 +36,11 @@ export function ReceiptItemsStep({
         <Button variant="secondary" disabled={processing} onClick={openReceipt}>
           <Upload size={18} aria-hidden="true" />
           {draft.photo
-            ? "Replace receipt photo"
+            ? <>Replace<span className="sr-only"> receipt photo</span></>
             : "Use a receipt photo"}
         </Button>
       </div>
       <div>
-        {draft.photo && !draft.photo.expired && (
-          <ScanActions hasItems={data.items.length > 0} replace={replace} setReplace={setReplace} scan={scan} disabled={processing} />
-        )}
         {unassignedTaxMessage && !processing && (
           <Notification tone="error" title="Receipt tax needs an item">
             {unassignedTaxMessage}
@@ -60,6 +57,9 @@ export function ReceiptItemsStep({
             ? { id: draft.id, version: draft.revision, pages: data.receipt?.evidence?.pages }
             : undefined}
         />
+        {draft.photo && !draft.photo.expired && (
+          <ScanActions hasItems={data.items.length > 0} replace={replace} setReplace={setReplace} scan={scan} disabled={processing} />
+        )}
       </div>
     </div>
   );

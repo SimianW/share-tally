@@ -57,7 +57,7 @@ export function Repayments({ group, records, ledger, api, refresh, selectedId }:
   }
   return <section className="repayments" aria-label="Repayment history">
     <div className="repayment-heading"><h3>Repayments</h3><Button onClick={() => setCreating(true)} disabled={group.members.length < 2}>Record repayment</Button></div>
-    <p>Record money you have already sent outside ShareTally. Only the recipient can confirm receipt. Pending and rejected records do not change balances.</p>
+    <p>Record money you’ve already sent. Balances change only when the recipient confirms.</p>
     {records.length === 0 && <p>No repayments recorded.</p>}
     {pendingRecords.length > 0 && recordList(pendingRecords)}
     {olderRecords.length > 0 && <details className="repayment-older">

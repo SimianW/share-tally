@@ -97,7 +97,8 @@ async function correctionRaces(env) {
   assert.equal(raceError, undefined);
   // Bread was unselected, so its change is shown quietly until Alice looks at it; it never blocks.
   await expect(raceRow("Bread")).toContainText("Updated");
-  await expect(alice.getByRole("button", { name: "Confirm my item claims" })).toBeEnabled();
+  await expect(alice.locator(".claim-sticky-footer")).toContainText("Confirmed ·");
+  await expect(alice.getByRole("button", { name: "Confirm my item claims" })).toHaveCount(0);
   await alice.getByRole("button", { name: "View Bread · $3.60", exact: true }).click();
   await expect(raceRow("Bread")).not.toContainText("Updated");
   await itemOption(alice, "1/4 · $0.90", "Bread").click();

@@ -155,7 +155,11 @@
 .share-card-action .share-form > p { margin: 8px 0 16px; max-width: 60ch; }
 .bill-claims .item-claims { margin-top: 0; }
 .bill-claims .item-claims > .button { margin-top: var(--space-4); }
-.bill-claims .item-claims > h2 { margin-top: 4px; font: 800 20px var(--font-heading); }
+.bill-claims .claim-heading h2 { margin: 0; font: 800 20px var(--font-heading); }
+
+.bill-cost-help { font-size: var(--text-sm); }
+.bill-cost-help summary { cursor: pointer; color: var(--accent-ink); font-weight: 700; }
+.bill-cost-help p { margin: var(--space-2) 0 0; max-width: 62ch; }
 
 /* Bill panel: stays in view below the top bar, scrolling itself if too tall. */
 .bill-panel {
@@ -290,6 +294,44 @@
   .share-card-action .share-form label { max-width: none; }
 }
 
+@media (max-width: 900px) {
+  .bill-page-items, .bill-page-items .bill-main { gap: var(--space-3); }
+  .bill-page-items .bill-header { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+  .bill-page-items .bill-title-actions { display: contents; }
+  .bill-page-items .bill-title-actions > div:first-child { grid-column: 1 / -1; grid-row: 2; }
+  .bill-page-items .bill-header-actions { display: flex; flex-wrap: wrap; grid-column: 2; grid-row: 1; }
+  .bill-page-items .bill-header-actions:has(.bill-initiator-actions) { grid-row: 3; grid-column: 1 / -1; justify-content: start; margin-top: var(--space-2); }
+  .bill-page-items .bill-header-actions .button { min-height: 44px; padding: var(--space-2); }
+  .bill-page-items .bill-header-actions > .button { width: 44px; }
+  .bill-page-items .bill-header-actions > .button .bill-action-short { display: none; }
+  .bill-page-items .bill-back { min-height: 44px; justify-self: start; }
+  .bill-page-items h1 { margin-top: 0; }
+  .bill-page-items .bill-summary { padding: var(--space-3) var(--space-4); gap: var(--space-1); }
+  .bill-page-items .bill-rows { gap: var(--space-2); }
+  .bill-page-items .bill-rows > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: start; column-gap: var(--space-1); }
+  .bill-page-items .bill-confirmed { display: flex; flex-wrap: wrap; padding-top: var(--space-2); }
+  .bill-page-items .bill-faces { display: none; }
+  .bill-page-items .bill-progress { flex: 1; }
+  .bill-page-items .share-ticket-stub, .bill-page-items .share-ticket-body { padding: var(--space-3) var(--space-4); gap: var(--space-2); }
+  .bill-page-items .share-ticket-line { font-size: var(--text-sm); }
+  .bill-page-items .share-ticket-figure, .bill-page-items .share-ticket-words { font-size: var(--text-xl); }
+  .bill-page-items .share-ticket-stamp { margin-top: 0; }
+}
+@media (max-width: 640px) {
+  .bill-page-items .share-ticket-stub { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .bill-page-items .share-ticket-figure { order: 1; }
+}
+
+@media (max-width: 640px) and (max-height: 740px) {
+  .bill-page-items .bill-summary { padding: var(--space-2); }
+  .bill-page-items .bill-rows { display: flex; flex-wrap: wrap; justify-content: space-between; }
+  .bill-page-items .bill-rows > div { border: none; padding: 0; }
+  .bill-page-items .bill-rows dd { font-size: var(--text-xs); }
+  .bill-page-items .share-ticket-stub, .bill-page-items .share-ticket-body { padding: var(--space-2) var(--space-3); }
+  .bill-page-items .bill-main, .bill-page-items { gap: var(--space-2); }
+  .bill-page-items .receipt-row-open { padding: var(--space-2) var(--space-3); }
+}
+
 /* An amount bill without a share form (complete, canceled or view-only) has
    only its ticket in the main column, far shorter than the panel. The ticket
    then spans the page, with the bill panel as a two-part strip below it. */
@@ -396,8 +438,10 @@
   .bill-page-items .bill-main { gap: var(--space-4); }
   .bill-page-items .share-ticket-figure { font-size: var(--text-xl); }
 
-  .bill-page-items .share-ticket:has(.share-ticket-body) { grid-template-columns: minmax(220px, 30%) minmax(0, 1fr); }
-  .bill-page-items .share-ticket-stub, .bill-page-items .share-ticket-body { align-content: center; gap: var(--space-2); padding: var(--space-4) var(--space-5); }
+  .bill-page-items .share-ticket:has(.share-ticket-body) { grid-template-columns: minmax(260px, 34%) minmax(0, 1fr); }
+  .bill-page-items .share-ticket-stub { display: flex; align-items: center; flex-wrap: wrap; }
+  .bill-page-items .share-ticket-figure { margin-left: auto; }
+  .bill-page-items .share-ticket-stub, .bill-page-items .share-ticket-body { align-content: center; gap: var(--space-2); padding: var(--space-3) var(--space-5); }
   .bill-page-items .share-ticket-stamp { margin-top: 0; }
   .bill-page-items .share-ticket-words { font-size: var(--text-xl); }
   .bill-page-items .share-ticket-ledger-total dd { font-size: 28px; }
@@ -434,17 +478,17 @@
   .claim-table-amount { text-align: right; }
   .claim-table-amount small { display: block; color: var(--ink-muted); font-size: var(--text-xs); }
   .claim-table-remove { padding: var(--space-1) 0 0; border: 0; background: transparent; color: var(--accent-ink); font: inherit; font-size: var(--text-xs); text-decoration: underline; }
-  .claim-inline-options .claim-portion-choices { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 3px; margin: 0; }
-  .claim-inline-options .claim-portion-choices button { min-width: 0; min-height: 44px; padding: var(--space-1); border-radius: var(--radius-sm); }
-  .claim-inline-options .claim-portion-choices:has(.claim-portion-tag) button { grid-template-rows: 12px auto; }
+  .claim-inline-options .claim-portion-choices { flex-wrap: nowrap; gap: 3px; margin: 0; }
+  .claim-inline-options .claim-portion-choices button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: var(--space-1) 0; border-radius: var(--radius-sm); }
+  .claim-inline-options .claim-portion-choices button.claim-portion-custom { min-width: 54px; }
+  .claim-inline-options .claim-portion-choices:has(.claim-portion-tag) button { grid-template-rows: 14px auto; }
   .claim-inline-options .claim-portion-choices .claim-portion-custom small { grid-row: 1; }
   .claim-inline-options .claim-portion-choices b { font-size: var(--text-sm); }
   .claim-inline-options .claim-portion-choices small { display: none; }
-  .claim-inline-options .claim-portion-custom small { display: block; font-size: 10px; }
+  .claim-inline-options .claim-portion-custom small { display: block; font-size: var(--text-xs); }
   .claim-table-help { color: var(--ink-muted); font-size: var(--text-xs); }
   .claim-detail { position: sticky; top: calc(var(--top-bar-height) + var(--space-4)); height: calc(100dvh - var(--top-bar-height) - 120px); box-sizing: border-box; overflow: auto; scrollbar-width: thin; min-width: 0; padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
   .claim-detail .dialog-heading { display: flex; justify-content: space-between; }
   .claim-detail .dialog-heading h2 { margin: var(--space-2) 0 0; }
-  .claim-detail .dialog-heading-actions { display: flex; align-items: center; gap: var(--space-3); }
   .claim-detail .receipt-photo { position: static; }
 }

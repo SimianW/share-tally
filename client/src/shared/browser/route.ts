@@ -1,24 +1,32 @@
 import { useSyncExternalStore } from 'react';
 
-let blocker: ((destination: string) => boolean) | null = null;
+type NavigationGuard = "busy" | ((destination: string) => boolean);
+const blockers = new Set<{ guard: NavigationGuard }>();
 let currentHash = window.location.hash;
 
 // A blocked browser-back hash change must be restored before subscribers unmount
 // the editor. The editor can then ask whether to discard its unsaved work.
-export function blockRouteNavigation(shouldBlock: (destination: string) => boolean) {
-  blocker = shouldBlock;
-  return () => { if (blocker === shouldBlock) blocker = null; };
+export function blockRouteNavigation(guard: NavigationGuard) {
+  const registration = { guard };
+  blockers.add(registration);
+  return () => { blockers.delete(registration); };
+}
+
+function navigationBlocked(destination: string) {
+  for (const { guard } of blockers) if (guard === "busy") return true;
+  for (const { guard } of blockers) if (typeof guard === "function" && guard(destination)) return true;
+  return false;
 }
 
 export function replaceRoute(destination: string) {
-  window.history.replaceState(null, '', destination);
+  window.history.replaceState(null, '', destination || window.location.pathname + window.location.search);
   window.dispatchEvent(new HashChangeEvent('hashchange'));
 }
 
 // A deleted group's unsaved editor cannot be revisited or saved. Do not let its
 // navigation guard keep the user on a now-inaccessible route.
 export function leaveDeletedGroup() {
-  blocker = null;
+  blockers.clear();
   window.location.hash = '';
 }
 
@@ -33,7 +41,7 @@ export function routeBelongsToDeletedGroup(route: string, groupId: string, billG
 function subscribe(onChange: () => void) {
   function changed() {
     const destination = window.location.hash;
-    if (destination !== currentHash && blocker?.(destination)) {
+    if (destination !== currentHash && navigationBlocked(destination)) {
       window.history.pushState(null, '', currentHash || '#/');
       return;
     }

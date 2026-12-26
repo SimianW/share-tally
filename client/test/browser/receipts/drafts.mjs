@@ -57,12 +57,10 @@ async function draftSaveAndRecovery(env) {
   await alice.getByRole("button", { name: "New bill", exact: true }).click();
   await splitByAmount(alice, "10.00");
   await expect(alice.getByRole("heading", { name: "Who’s sharing this bill?" })).toBeVisible();
-  // With no items, By item is disabled and the arrow keys cannot reach it.
-  const emptySplit = alice.getByRole("radiogroup", { name: "Split" });
-  await expect(emptySplit.getByRole("radio", { name: "By item" })).toBeDisabled();
-  await emptySplit.getByRole("radio", { name: "By amount" }).focus();
-  await alice.keyboard.press("ArrowLeft");
-  await expect(emptySplit.getByRole("radio", { name: "By amount" })).toBeChecked();
+  await expect(stepButton("Items")).toHaveCount(0);
+  await stepButton("Total").click();
+  await expect(alice.getByRole("radio", { name: "By amount" })).toBeChecked();
+  await stepButton("People").click();
   await alice.reload();
   await expectNewBillRoute();
   await expect(alice.getByRole("heading", { name: "Who’s sharing this bill?" })).toBeVisible();
@@ -203,7 +201,8 @@ async function scannedDraftEditing(env) {
     await expect(alice.getByRole("heading", { name: heading })).toBeVisible();
     assert.ok(await alice.evaluate(() => document.documentElement.scrollHeight > innerHeight), `${step} step must overflow the viewport`);
     await alice.evaluate(() => window.scrollTo(0, 0));
-    await expect(alice.getByRole("button", { name: "Save draft & close" })).toBeInViewport();
+    const action = step === "People" ? "Share bill" : "Save draft & close";
+    await expect(alice.getByRole("button", { name: action })).toBeInViewport({ ratio: 1 });
   };
   await expectWizardActionInViewport("Items", "Check your items");
   await expectWizardActionInViewport("Receipt", "How do you want to split it?");
@@ -279,8 +278,9 @@ async function scannedDraftEditing(env) {
     await route.fetch({ url: upstream.href });
     await route.abort("failed");
   });
+  await alice.getByRole("button", { name: "Just me", exact: true }).click();
   await alice
-    .getByRole("button", { name: "Share bill", exact: true })
+    .getByRole("button", { name: "Share with just me", exact: true })
     .click();
   await alice
     .getByRole("button", { name: "Retry sharing", exact: true })
@@ -353,6 +353,14 @@ async function compactReview(env) {
       await expect(alice.locator(".main-nav")).toHaveCount(0);
       const footerBox = await alice.locator(".receipt-review-footer").boundingBox();
       assert.ok(footerBox.y + footerBox.height <= viewport.height + 1, "Sticky review actions stay within the viewport");
+    }
+    if (viewport.width <= 640) {
+      await row("Apples").focus();
+      await alice.keyboard.press("Tab");
+      await expect(row("Milk")).toBeFocused();
+      const milk = await row("Milk").boundingBox();
+      const bar = await reconciliation().boundingBox();
+      assert.ok(milk.y + milk.height <= bar.y, "Keyboard focus stays above the receipt summary");
     }
     await alice.getByRole("button", { name: "View receipt photo", exact: true }).click();
     const photoDialog = alice.getByRole("dialog", { name: "Receipt photo", exact: true });

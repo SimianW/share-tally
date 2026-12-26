@@ -30,7 +30,8 @@ export async function receiptGroup(env) {
   const expectNewBillRoute = async draftId => {
     await expect(alice).toHaveURL(draftId ? `${newBillRoute}/${draftId}` : newBillRoute);
     await expect(alice.getByRole('navigation', { name: 'New bill steps' })).toBeVisible();
-    for (const label of ['Receipt', 'Items', 'People'])
+    const byAmount = await stepButton('Total').count() > 0;
+    for (const label of byAmount ? ['Total', 'People'] : ['Receipt', 'Items', 'People'])
       await expect(stepButton(label)).toBeVisible();
     await expect(alice.locator('dialog[open]')).toHaveCount(0);
   };

@@ -215,7 +215,7 @@
 /* The raspberry heading face uses Fraunces' soft, wonky cut from the
    prototype; keep those axes on heading roles, not on the Figtree body. */
 :root[data-palette="raspberry"] :is(
-  .brand, .avatar, h1, .attention-header h2, .section-heading h2,
+  .brand, .avatar, h1, .attention-action-text strong, .section-heading h2,
   .dialog-heading h2, .group-page-title h2, .group-section-heading,
   .group-audit > h2, .group-audit .repayment-heading h3,
   .home-empty h2, .home-group-name, .home-balance b,
@@ -273,7 +273,8 @@
   --status-danger-bg: color-mix(in srgb, var(--palette-red) 14%, var(--palette-white));
   --status-danger-hover: color-mix(in srgb, var(--palette-red) 80%, var(--palette-ink));
   --status-info-bg: color-mix(in srgb, var(--palette-blue) 10%, var(--palette-white));
-  --accent-ink-muted: color-mix(in srgb, var(--palette-leaf) 80%, var(--palette-muted));
+  --ink-muted: var(--palette-muted);
+  --ink-secondary: var(--palette-secondary);
   /* Soft accent fills are dark, so text on them is the ordinary ink. */
   --accent-mark: color-mix(in srgb, var(--palette-lime) 34%, var(--palette-white));
   --ink-on-soft-accent: var(--ink);

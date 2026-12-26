@@ -278,14 +278,16 @@ async function manualSplitFallback(env) {
   ).toBeDisabled();
   await alice.getByLabel("Bill title", { exact: true }).fill("Manual fallback");
   // Free items add up to nothing, so the followed total still needs a charge.
-  await expect(alice.getByText("Add the total paid.", { exact: true })).toBeVisible();
+  await expect(alice.getByText("Enter a valid total.", { exact: true })).toBeVisible();
   await alice.getByRole("button", { name: "Paid a different amount?", exact: true }).click();
   await alice
     .getByLabel("Total paid (CAD)", { exact: true })
     .fill("1.00");
-  // Zero-cost items are valid; a difference does not impose a new approval gate.
+  await expect(alice.getByRole("button", { name: "Share bill", exact: true })).toBeDisabled();
+  await alice.getByRole("button", { name: "Just me", exact: true }).click();
+  await expect(alice.getByText("Just you", { exact: true })).toBeVisible();
   await expect(
-    alice.getByRole("button", { name: "Share bill", exact: true }),
+    alice.getByRole("button", { name: "Share with just me", exact: true }),
   ).toBeEnabled();
   const split = alice.getByRole("radiogroup", { name: "Split" });
   await expectSegmentSlide(split, "By amount");
@@ -299,7 +301,7 @@ async function manualSplitFallback(env) {
   await expect(split.getByRole("radio", { name: "By amount" })).toBeFocused();
   await expect(alice.getByLabel("Your share (CAD)", { exact: true })).toHaveCount(0);
   await alice
-    .getByRole("button", { name: "Share bill", exact: true })
+    .getByRole("button", { name: "Share with just me", exact: true })
     .click();
   await expect(alice.getByRole("region", { name: "Bill summary", exact: true }).getByText("In progress", { exact: true })).toBeVisible();
   await alice.getByLabel("Your share (CAD)", { exact: true }).fill("1.00");
@@ -397,6 +399,10 @@ async function splitMethodEntry(env) {
   await alice.keyboard.press("ArrowRight");
   await expect(byAmount).toBeChecked();
   await expect(total).toBeVisible();
+  await expect(stepButton("Total")).toHaveAttribute("aria-current", "step");
+  await expect(stepButton("Items")).toHaveCount(0);
+  await expect(stepButton("Receipt")).toHaveCount(0);
+  await expect(stepButton("People")).toHaveText(/^2\s*People$/);
   await expect(alice.getByRole("button", { name: "Choose a photo", exact: true })).toHaveCount(0);
   await alice.keyboard.press("ArrowLeft");
   await expect(byItem).toBeChecked();
@@ -442,7 +448,8 @@ async function splitMethodEntry(env) {
   // Enter that confirms an input-method composition does not continue.
   await total.evaluate(input => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true })));
   await expect(alice.getByText("Enter the total to split.", { exact: true })).toHaveCount(0);
-  await proceed.click();
+  await expect(proceed).toBeDisabled();
+  await total.press("Enter");
   await expect(alice.getByText("Enter the total to split.", { exact: true })).toBeVisible();
   await expect(total).toBeFocused();
   await expect(total).toHaveAttribute("aria-invalid", "true");
@@ -456,31 +463,59 @@ async function splitMethodEntry(env) {
   await total.press("Enter");
   await expect(alice.getByText("Enter an amount above $0.00.", { exact: true })).toBeVisible();
   await total.fill("12.345");
-  await proceed.click();
+  await expect(proceed).toBeDisabled();
   await expect(alice.getByText("Enter an amount with at most two decimal places.", { exact: true })).toBeVisible();
   await total.fill("10000.01");
-  await proceed.click();
+  await expect(proceed).toBeDisabled();
   await expect(alice.getByText("Amounts cannot exceed CAD 10,000.00.", { exact: true })).toBeVisible();
   await expect(alice.getByRole("heading", { name: "How do you want to split it?" })).toBeVisible();
   // An invalid total replaces a valid one, so People cannot open with the old total.
   await total.fill("30");
   await total.fill("30.001");
-  await stepButton("People").click();
-  await expect(people).toBeVisible();
-  await expect(alice.getByLabel("Total paid (CAD)", { exact: true })).toHaveValue("");
-  await stepButton("Receipt").click();
-  await expect(byAmount).toBeChecked();
-  await expect(total).toHaveValue("");
+  await expect(stepButton("People")).toBeDisabled();
+  await expect(proceed).toBeDisabled();
   // Enter continues to People with the total, without sharing the bill.
+  await alice.setViewportSize({ width: 390, height: 560 });
   await total.fill("84.6");
+  await total.press("Tab");
+  await expect(proceed).toBeFocused();
+  await expect(proceed).toBeInViewport({ ratio: 1 });
+  assert.ok(await proceed.evaluate(button => {
+    const { x, y, width, height } = button.getBoundingClientRect();
+    return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
+  }), "Continue must stay above the sticky footer");
+  await alice.keyboard.press("Shift+Tab");
+  await expect(total).toBeFocused();
   await total.press("Enter");
   await expect(people).toBeVisible();
   await expect(alice.getByLabel("Total paid (CAD)", { exact: true })).toHaveValue("84.60");
-  await expect(alice.getByRole("radiogroup", { name: "Split" }).getByRole("radio", { name: "By amount" })).toBeChecked();
-  await expect(stepButton("Items")).toBeDisabled();
+  await expect(stepButton("Total")).toBeEnabled();
+  await expect(stepButton("Items")).toHaveCount(0);
   assert.equal((await api(`/groups/${group.id}/receipt-drafts`)).drafts.length, 0);
+  const title = alice.getByLabel("Bill title", { exact: true });
+  const share = alice.getByRole("button", { name: "Share bill", exact: true });
+  const bob = alice.getByRole("checkbox", { name: "Bob", exact: true });
+  await expect(alice.getByRole("heading", { name: "Who’s sharing this bill?", level: 2 })).toBeFocused();
+  await expect(title).toHaveAccessibleDescription("Give this purchase a name your friends will recognize.");
+  await expect(share).toHaveAccessibleDescription(/You so far.*84\.60.*Enter a bill title/);
+  await title.fill("Dinner");
+  await expect(share).toBeDisabled();
+  await expect(alice.getByText("Choose a friend or select “Just me”.")).toBeVisible();
+  await bob.check();
+  await expect(share).toBeEnabled();
+  await expect(share).toHaveAccessibleDescription(/You, Bob.*84\.60/);
+  await expect(share).toBeInViewport({ ratio: 1 });
+  await title.clear();
+  await expect(share).toBeDisabled();
+  await expect(title).toHaveAccessibleDescription("Give this purchase a name your friends will recognize.");
+  await title.fill("Dinner");
+  await alice.getByRole("button", { name: "Just me", exact: true }).click();
+  await expect(alice.getByRole("button", { name: "Share with just me", exact: true })).toBeEnabled();
+  await bob.check();
+  await bob.uncheck();
+  await expect(share).toBeDisabled();
+  await alice.setViewportSize({ width: 1280, height: 1000 });
   // The saved draft is a manual bill with that total, and reopens on its method.
-  await alice.getByLabel("Bill title", { exact: true }).fill("Dinner");
   await alice.getByRole("button", { name: "Save draft & close", exact: true }).click();
   await expect(alice).toHaveURL(groupRoute);
   const [saved] = (await api(`/groups/${group.id}/receipt-drafts`)).drafts;
@@ -488,7 +523,7 @@ async function splitMethodEntry(env) {
   assert.equal(saved.data.totalCents, 8460);
   await alice.goto(`${newBillRoute}/${saved.id}`);
   await expect(people).toBeVisible();
-  await stepButton("Receipt").click();
+  await stepButton("Total").click();
   await expect(byAmount).toBeChecked();
   await expect(total).toHaveValue("84.60");
   // A newer save from another tab replaces what the step shows once the
@@ -559,9 +594,9 @@ async function splitMethodEntry(env) {
   await alice.getByRole("button", { name: "Discard changes", exact: true }).click();
   await expectNewBillRoute(untotalled);
   await expect(people).toBeVisible();
-  await stepButton("Receipt").click();
+  await stepButton("Total").click();
   await total.fill("12.345");
-  await proceed.click();
+  await expect(proceed).toBeDisabled();
   await expect(alice.getByText("Enter an amount with at most two decimal places.", { exact: true })).toBeVisible();
   await failSaveAndReload(untotalled);
   await expect(byAmount).toBeChecked();

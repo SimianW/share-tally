@@ -42,8 +42,10 @@ async function desktopClaimTable(env) {
   const headerActions = alice.locator('.bill-header').getByRole('group', { name: 'Bill actions', exact: true });
   await expect(headerActions.getByRole('group', { name: 'Initiator controls', exact: true }).getByRole('button', { name: 'Edit details & participants' })).toBeVisible();
   await expect(headerActions.getByRole('button', { name: 'Export bill file' })).toBeVisible();
-  await expect(alice.locator('.share-ticket-line')).toHaveCount(0);
-  await expect(alice.locator('.share-ticket-ledger')).toContainText('Effective cost');
+  const ticket = alice.getByRole('region', { name: 'Your share', exact: true });
+  await expect(ticket).toContainText('No picks yet');
+  await expect(ticket).not.toContainText('Effective cost');
+  await expect(ticket.getByText('How your final cost works')).toBeVisible();
   await expect(alice.getByText('Confirm submits all your selections', { exact: false })).toHaveCount(0);
   const even = pick('Milk', 'Even · 1/3 · $2.33');
   const alignedChoices = async () => {
@@ -65,11 +67,34 @@ async function desktopClaimTable(env) {
     assert.equal(metrics.shadow, 'none');
     assert.equal(metrics.radius, '0px');
   };
+  const customLabel = row('Milk').getByText('Custom', { exact: true });
+  assert.ok(await customLabel.evaluate(el => parseFloat(getComputedStyle(el).fontSize)) >= 12);
   await expect(even).toHaveAttribute('aria-pressed', 'false');
   await alignedChoices();
   await even.click();
   await expect(even).toHaveAttribute('aria-pressed', 'true');
   await alignedChoices();
+  await headerActions.getByRole('button', { name: 'Edit details & participants' }).click();
+  const editor = alice.getByRole('dialog', { name: 'Edit bill' });
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  await alice.route('**/api/bills/*/note-photos', async route => { await held; await route.continue(); }, { times: 1 });
+  const discard = alice.getByRole('dialog', { name: 'Discard your selections?' });
+  try {
+    await editor.getByLabel('Choose note photos', { exact: true })
+      .setInputFiles({ name: 'items.png', mimeType: 'image/png', buffer: await receiptPhoto(120, 90) });
+    await expect(editor.getByRole('status').filter({ hasText: 'Uploading…' })).toBeVisible();
+    await alice.goBack();
+    await expect(alice).toHaveURL(`${base}#/bills/${bill.id}`);
+    await expect(discard).toHaveCount(0);
+  } finally {
+    release();
+  }
+  await expect(editor.getByRole('img', { name: 'Note photo 1', exact: true })).toBeVisible();
+  await editor.getByRole('button', { name: 'Keep current bill', exact: true }).click();
+  await alice.getByRole('link', { name: 'Group bills' }).click();
+  await discard.getByRole('button', { name: 'Stay' }).click();
+  await expect(even).toHaveAttribute('aria-pressed', 'true');
   await mkdir('/tmp/share-tally-ui-cleanups', { recursive: true });
   await alice.evaluate(() => scrollTo(0, 0));
   await alice.screenshot({ path: '/tmp/share-tally-ui-cleanups/bill-items-desktop-1440.png' });
@@ -115,6 +140,7 @@ async function desktopClaimTable(env) {
   await expect(table.getByRole('columnheader', { name: "Everyone's portions" })).toHaveCount(0);
   await expect(row('Apples').getByText('APPLES RECEIPT LINE', { exact: true })).toHaveCount(0);
   await expect(row('Apples')).toHaveAttribute('aria-current', 'true');
+  await details('Apples').getByText('How the price was calculated', { exact: true }).click();
   await expect(details('Apples').getByText('Printed price', { exact: true })).toBeVisible();
   await expect(details('Apples').getByText('ON THE RECEIPT', { exact: true })).toBeVisible();
   await fits();
@@ -236,6 +262,9 @@ async function desktopClaimTable(env) {
   await alice.screenshot({ path: '/tmp/impl-256/completed.png' });
   await open('Coffee').click();
   await expect(details('Coffee')).toBeVisible();
+  await expect(details('Coffee')).toContainText('ITEM DETAILS');
+  await expect(details('Coffee')).not.toContainText('available to you');
+  await expect(alice.getByText(/1–7 to pick a portion/)).toHaveCount(0);
   await expect(details('Coffee').getByRole('group', { name: 'Your portion' })).toHaveCount(0);
 }
 

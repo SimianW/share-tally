@@ -111,10 +111,6 @@ export function BillDetails({ id }: { id: string }) {
 
   const open = !bill.completedAt && !bill.canceledAt;
   const isInitiator = own?.userId === bill.initiatorId;
-  const shareAction = bill.mode === 'items'
-    ? <ItemClaims key={`items:${bill.id}`} bill={bill} saved={saved} refresh={refresh} />
-    : <ShareActions key={`share:${bill.id}:${savedVersion}`} bill={bill} api={api} saved={saved} refresh={refresh} />;
-
   return (
     <section className={`bill-page${bill.mode === "items" ? " bill-page-items" : ""}${bill.canceledAt ? " bill-page-canceled" : ""}`}>
       <header className="bill-header">
@@ -169,17 +165,20 @@ export function BillDetails({ id }: { id: string }) {
           <Notification tone="warning" title="This bill cannot complete yet.">
             <p>
               {bill.mode === 'items'
-                ? "Every item must be fully claimed and confirmed. The difference goes to the initiator; a negative effective cost prevents completion."
+                ? "Every item must be fully claimed and confirmed. If the final adjustment would bring the initiator’s cost below $0.00, they must correct the prices or the total paid."
                 : Math.abs(bill.differenceCents) > 5
                   ? "The difference exceeds $0.05. Participants can correct their own amounts below."
                   : "The adjustment would make the initiator’s cost negative. Participants can correct their own amounts below."}
             </p>
           </Notification>
         )}
-        <ShareTicket bill={bill} own={own} needsAmountCorrection={needsAmountCorrection}>
-          {bill.mode !== 'items' && shareAction}
-        </ShareTicket>
-        {bill.mode === 'items' && <div className="bill-claims">{shareAction}</div>}
+        {bill.mode === "items" ? (
+          <ItemClaims key={bill.id} bill={bill} saved={saved} refresh={refresh} />
+        ) : (
+          <ShareTicket bill={bill} own={own} needsAmountCorrection={needsAmountCorrection}>
+            <ShareActions key={`${bill.id}:${savedVersion}`} bill={bill} api={api} saved={saved} refresh={refresh} />
+          </ShareTicket>
+        )}
       </div>
       {/* After the main column so focus and reading order follow the page;
           on mobile only the non-interactive summary strip is moved up by CSS. */}

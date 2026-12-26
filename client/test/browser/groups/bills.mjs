@@ -132,6 +132,7 @@ async function billSharing(env) {
   await alice.getByLabel('Total paid (CAD)', { exact: true }).fill('100.00');
   await alice.getByLabel('Total paid (CAD)', { exact: true }).fill('100.001');
   await expect(alice.getByLabel('Your share (CAD)', { exact: true })).toHaveCount(0);
+  await expect(alice.getByRole('button', { name: 'Share with just me' })).toHaveAccessibleDescription(/Enter a valid total/);
   await alice.getByRole('checkbox', { name: 'Bob', exact: true }).check();
   await alice.getByRole('button', { name: 'Share bill' }).click();
   assert.equal(await alice.getByLabel('Total paid (CAD)', { exact: true }).evaluate(el => el.validity.valid), false);
@@ -426,8 +427,6 @@ async function billLiveUpdates(env) {
   await expect(carol.getByLabel('Your share (CAD)', { exact: true })).toBeFocused();
   // Cancel the fixture so it does not affect subsequent attention checks.
   await liveApi(`/bills/${negativeAdjustment.id}/cancel`, 'alice-token', 'POST', { revision: 1 });
-  // An item-based bill's initiator who confirms without claims sees the
-  // unclaimed remainder as their own cost.
   const itemDraftId = crypto.randomUUID();
   const { draft: itemDraft } = await liveApi(`/groups/${liveGroupId}/receipt-drafts/${itemDraftId}`, 'alice-token', 'PUT', {
     revision: 0,
@@ -440,15 +439,16 @@ async function billLiveUpdates(env) {
     },
   });
   const { bill: itemBill } = await liveApi(`/receipt-drafts/${itemDraftId}/initialize`, 'alice-token', 'POST', { revision: itemDraft.revision });
-  await liveApi(`/bills/${itemBill.id}/claims`, 'alice-token', 'POST', {
-    reviewedItems: itemBill.items.map(({ id, version }) => ({ itemId: id, version })), claims: [],
-  });
   await alice.goto(`${base}#/bills/${itemBill.id}`);
+  await alice.getByRole('button', { name: 'I purchased nothing', exact: true }).click();
+  const noPurchase = alice.getByRole('dialog', { name: 'Confirm a $0.00 share?' });
+  await noPurchase.getByRole('button', { name: 'Confirm I purchased nothing' }).click();
   await expect(shareTicket(alice).getByText('Confirmed', { exact: true })).toBeVisible();
   await expect(shareTicket(alice)).toContainText(/Your claims\s*\$0\.00/);
-  await expect(shareTicket(alice)).toContainText(/Unassigned, yours as initiator\s*\+\$20\.00/);
-  await expect(shareTicket(alice)).toContainText(/Effective cost\s*\$20\.00/);
-  await expect(billSummary(alice)).toContainText(/Unclaimed \(initiator\)\s*\$20\.00/);
+  await expect(shareTicket(alice)).not.toContainText('Effective cost');
+  await shareTicket(alice).getByText('How your final cost works').click();
+  await expect(shareTicket(alice).getByText(/The current difference can still change/)).toBeVisible();
+  await expect(billSummary(alice)).toContainText(/Difference so far\s*\$20\.00/);
   await expect(billPanel(alice)).toContainText('Every item must be fully claimed');
   await alice.screenshot({ path: `${screenshots}/bill-items-initiator-desktop.png`, fullPage: true });
   await liveApi(`/bills/${itemBill.id}/cancel`, 'alice-token', 'POST', { revision: (await liveApi(`/bills/${itemBill.id}`)).bill.revision });
