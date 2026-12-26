@@ -49,9 +49,10 @@ export function ReceiptDrafts({
               {d.data.mode === "items" ? "Split by items" : "Split by amount"}
               {d.processingStatus === "processing" && <span className="draft-processing-status"> · Checking names & tax…</span>}
               {d.processingStatus === "fallback" && " · Tax not checked"}
-              {d.updatedAt &&
-                ` · Saved ${new Date(d.updatedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}`}
             </small>
+            {d.updatedAt && <small>
+              Saved <time dateTime={d.updatedAt}>{new Date(d.updatedAt).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</time>
+            </small>}
           </div>
           <span className="draft-list-total">
             {d.data.totalCents === null

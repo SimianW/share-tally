@@ -32,28 +32,29 @@ export function Home({ name, groups, loading, error, revision, retry, notice, on
   }, [api]);
 
   return <>
-    <HomeHeading name={name} attention={attention} onCreate={onCreate} />
+    <HomeHeading name={name} attention={attention} />
     {notice}
     <AttentionList attention={attention} />
     {error && <Notification>
       <p>{error}</p>
       <Button onClick={retry} disabled={loading}>Try again</Button>
     </Notification>}
-    {groups?.length === 0 ? <NoGroups onCreate={onCreate} /> : (groups || loading) && <section className="home-groups" aria-labelledby="home-groups-heading">
-      <SectionHeading id="home-groups-heading" title="Your groups" count={groups?.length} action="Refresh" onAction={retry} />
+    {groups?.length === 0 ? <NoGroups onCreate={onCreate} /> : <section className="home-groups" aria-labelledby="home-groups-heading">
+      <div className="home-groups-header">
+        <SectionHeading id="home-groups-heading" title="Your groups" count={groups?.length} />
+        <button type="button" className="text-action home-new-group" onClick={onCreate}>
+          <Plus size={18} strokeWidth={2.4} aria-hidden="true" />New group
+        </button>
+      </div>
       {groups ? <ul className="home-group-list">
         {groups.map(group => <li key={group.id}><GroupRow group={group} count={attention.error ? null : attention.actions?.filter(action => action.groupId === group.id).length ?? group.pendingActionCount} /></li>)}
-        <li>
-          <button type="button" className="home-group-row home-new-group" onClick={onCreate}>
-            <Plus size={18} strokeWidth={2.4} aria-hidden="true" />New group
-          </button>
-        </li>
-      </ul> : <GroupRowsLoading />}
+      </ul> : loading && <GroupRowsLoading />}
+      {groups && <button type="button" className="text-action" onClick={retry}>Refresh groups</button>}
     </section>}
   </>;
 }
 
-function HomeHeading({ name, attention, onCreate }: { name: string; attention: Attention; onCreate: () => void }) {
+function HomeHeading({ name, attention }: { name: string; attention: Attention }) {
   const count = attention.actions?.length;
   // Announce the overall count once, not every group row. While unknown, the
   // live region is empty and busy rather than repeating the loading skeleton.
@@ -66,7 +67,7 @@ function HomeHeading({ name, attention, onCreate }: { name: string; attention: A
       <span className="sr-only">checking what needs you</span>
     </span>
     : count > 0
-      ? <span className="home-state"><mark>{count} {count === 1 ? 'thing needs' : 'things need'}</mark> you</span>
+      ? <span className="home-state"><mark>{announcement}</mark></span>
       : <span className="home-state home-state-clear">you're all caught up
         <span className="home-state-check"><Check size={18} strokeWidth={3} aria-hidden="true" /></span>
       </span>;
@@ -75,10 +76,6 @@ function HomeHeading({ name, attention, onCreate }: { name: string; attention: A
       <h1>Hey {name.trim().split(/\s+/)[0] || name}{state && ','} {state}</h1>
       <span className="sr-only home-actions-announcement" aria-live="polite" aria-atomic="true" aria-busy={count === undefined}>{announcement}</span>
     </div>
-    <Button onClick={onCreate}>
-      <Plus size={20} strokeWidth={2} aria-hidden="true" />
-      New group
-    </Button>
   </header>;
 }
 

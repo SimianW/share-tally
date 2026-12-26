@@ -197,6 +197,10 @@ async function checkShareTicketPalettes(page, screenshots) {
     fills[palette] = colors.stubFill;
     for (const shot of ['light', 'dark']) {
       await page.evaluate(value => { document.documentElement.dataset.scheme = value; }, shot);
+      const contrast = await page.evaluate(billTextContrast);
+      for (const [label, ratio] of Object.entries(contrast)) {
+        assert.ok(ratio >= 4.5, `${palette} ${shot} ${label} contrast ${ratio.toFixed(2)}:1 is below 4.5:1`);
+      }
       await ticket.screenshot({ path: `${screenshots}/bill-ticket-${palette}-${shot}.png`, animations: 'disabled' });
       await page.screenshot({ path: `${screenshots}/bill-page-${palette}-${shot}.png`, fullPage: true, animations: 'disabled' });
     }
@@ -204,4 +208,27 @@ async function checkShareTicketPalettes(page, screenshots) {
   }
   assert.equal(new Set(Object.values(fills)).size, palettes.length, 'Every palette has its own ticket stub fill');
   await page.evaluate(() => { document.documentElement.dataset.palette = 'classic'; });
+}
+
+function billTextContrast() {
+  // Canvas converts CSS color-mix results, including OKLab, to sRGB bytes.
+  const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+  function luminance(color) {
+    context.fillStyle = color;
+    context.fillRect(0, 0, 1, 1);
+    const [r, g, b] = Array.from(context.getImageData(0, 0, 1, 1).data, byte => {
+      const channel = byte / 255;
+      return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  function ratio(text, surface) {
+    const ink = luminance(getComputedStyle(document.querySelector(text)).color);
+    const fill = luminance(getComputedStyle(document.querySelector(surface)).backgroundColor);
+    return (Math.max(ink, fill) + 0.05) / (Math.min(ink, fill) + 0.05);
+  }
+  return {
+    'share label': ratio('.share-ticket-label', '.share-ticket-stub'),
+    'participant status': ratio('.bill-person-name small', '.bill-panel'),
+  };
 }

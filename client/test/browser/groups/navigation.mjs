@@ -21,7 +21,7 @@ async function navigationAndAccountIsolation(env) {
   const bob = await pageFor('bob-token', { width: 390, height: 844 });
   const carol = await pageFor('carol-token', { width: 1280, height: 900 });
   // Group navigation opens finances directly and survives reloads.
-  await alice.getByRole('button', { name: 'New group', exact: true }).first().click();
+  await alice.getByRole('button', { name: 'New group', exact: true }).click();
   await alice.getByLabel('Group name').fill('Apartment');
   await alice.getByRole('button', { name: 'Create group', exact: true }).click();
   await expect(alice.getByRole('dialog')).toContainText('Apartment');
@@ -555,6 +555,8 @@ async function checkTopBar(page, label) {
 // Screenshots Home on desktop and at 390px, where nothing may overflow sideways.
 async function checkHomeLayout(page, label) {
   const viewport = page.viewportSize();
+  await expect(page.getByRole('button', { name: 'New group', exact: true })).toHaveCount(1);
+  await expect(page.getByRole('region', { name: /^Your groups/ }).getByRole('button', { name: 'New group' })).toBeVisible();
   await page.screenshot({ path: `${screenshots}/home-${label}-desktop.png`, fullPage: true, animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${label} Home overflows at 390px`);

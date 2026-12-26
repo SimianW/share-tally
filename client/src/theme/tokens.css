@@ -130,12 +130,11 @@
   --surface-accent: color-mix(in srgb, var(--palette-lime-tint) 70%, var(--palette-mist));
   --surface-selected: var(--palette-lime-tint);
   --surface-highlight: var(--palette-chartreuse);
-  /* Ink: secondary labels are darker than muted metadata. */
   --ink: var(--palette-ink);
   --page-ink: var(--palette-page-ink);
-  --ink-muted: var(--palette-muted);
-  --ink-secondary: var(--palette-secondary);
-  --ink-subtle: var(--palette-subtle);
+  --ink-muted: color-mix(in srgb, var(--palette-muted) 70%, var(--ink));
+  --ink-secondary: color-mix(in srgb, var(--palette-secondary) 80%, var(--ink));
+  --ink-subtle: color-mix(in srgb, var(--palette-subtle) 10%, var(--ink-muted));
   --ink-on-action: var(--palette-action-ink);
   /* Tint surfaces stay light even when the action itself has inverse text. */
   --ink-on-soft-accent: var(--ink-on-action);
@@ -149,7 +148,7 @@
   --action-hover: var(--palette-lime-hover);
   --action-edge: var(--palette-leaf-edge);
   --accent-ink: var(--palette-leaf);
-  --accent-ink-muted: color-mix(in srgb, var(--palette-leaf) 82%, var(--palette-sage));
+  --accent-ink-muted: color-mix(in srgb, var(--palette-leaf) 80%, var(--palette-muted));
   --accent-mark: color-mix(in srgb, var(--palette-lime) 60%, var(--palette-white));
   --accent-decoration: var(--palette-leaf-bright);
   --focus: color-mix(in srgb, var(--palette-leaf-bright) 47%, var(--palette-leaf));

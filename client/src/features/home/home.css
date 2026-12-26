@@ -36,6 +36,26 @@
 }
 
 .home-groups { margin-top: 36px; }
+.attention-card + .home-groups { margin-top: var(--space-2); }
+.home-groups-header {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+  margin-bottom: var(--space-2);
+}
+.home-groups-header .section-heading { flex: 1; margin-bottom: 0; }
+.attention-card .text-action, .home-groups .text-action {
+  min-height: 44px;
+  margin-left: auto;
+  font-size: var(--text-xs);
+}
+.home-groups-header .home-new-group {
+  gap: var(--space-1);
+  color: var(--accent-ink);
+  font-size: var(--text-base);
+  font-weight: 700;
+}
 .home-group-list {
   display: grid;
   gap: 10px;
@@ -106,22 +126,10 @@
 .home-group-pending.none { padding: 0; background: none; color: var(--ink-secondary); box-shadow: none; font-weight: 600; }
 .home-group-chevron { flex-shrink: 0; color: var(--ink-subtle); transition: transform 0.2s, color 0.2s; }
 
-.home-new-group {
-  justify-content: center;
-  gap: 8px;
-  min-height: 60px;
-  border: 1px dashed var(--line-accent);
-  background: transparent;
-  box-shadow: none;
-  color: var(--ink-secondary);
-  font-size: var(--text-base);
-  font-weight: 700;
-}
 /* Touch taps leave :hover behind; only devices that really hover get hover styles. */
 @media (hover: hover) {
   a.home-group-row:hover { border-color: var(--line-accent); box-shadow: 0 6px 18px color-mix(in srgb, var(--shadow-color) 6%, transparent); }
   a.home-group-row:hover .home-group-chevron { color: var(--ink); transform: translateX(2px); }
-  .home-new-group:hover { border-color: color-mix(in srgb, var(--line-accent) 60%, var(--action-edge)); background: var(--surface-soft); color: var(--ink-on-soft-accent); }
 }
 
 .home-group-skeleton .home-group-row { box-shadow: none; }
@@ -171,6 +179,7 @@
 .home-empty-hint > svg { flex-shrink: 0; color: var(--focus); }
 
 @media (max-width: 640px) {
+  .home-state { display: block; }
   .home-state-check { width: 26px; height: 26px; margin-left: 6px; }
   .home-groups { margin-top: 28px; }
   .home-group-row { gap: 12px; min-height: 76px; padding: 14px 14px 14px 12px; border-radius: 16px; }
@@ -178,7 +187,6 @@
   .home-group-name { font-size: 17px; }
   .home-balance b { font-size: 19px; }
   .home-group-chevron { display: none; }
-  .home-new-group { min-height: 56px; }
   .home-empty { padding: 36px 20px 28px; }
   .home-empty > .button { width: 100%; }
   .home-empty-hint { border-radius: 14px; text-align: left; }

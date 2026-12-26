@@ -1,6 +1,6 @@
 import { memberName } from "../../shared/member-name";
 import { routes } from '../../shared/browser/paths';
-import { ChevronRight } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { Notification } from '../../shared/ui/Notification';
 import { money } from "../../shared/money";
 import type { Attention } from './attention';
@@ -12,10 +12,7 @@ export function AttentionList({ attention: { actions, error, loading, refresh } 
   const firstRead = loading && !actions;
 
   return <section className="attention-card" aria-labelledby="attention-heading" aria-busy={loading}>
-    <div className="attention-header">
-      <h2 id="attention-heading">Needs your attention{actions && <> <span className="count">{actions.length}</span></>}</h2>
-      <button type="button" className="text-action" disabled={loading} onClick={refresh}>Refresh actions</button>
-    </div>
+    <h2 className="sr-only" id="attention-heading">Needs your attention</h2>
     {firstRead && <div className="attention-skeleton" role="status" aria-label="Checking your actions">
       {[0, 1].map(row => <div key={row}><span /><span><span /><span /></span></div>)}
     </div>}
@@ -36,12 +33,13 @@ export function AttentionList({ attention: { actions, error, loading, refresh } 
         return <li key={key}>
           <a href={href}>
             <span className={`attention-type-icon ${type}`}><Icon name={draft ? 'receipt' : repayment ? 'arrows' : 'basket'} /></span>
-            <div className="attention-action-text"><strong>{label}</strong><span>{action.groupName} · {detail}</span></div>
+            <div className="attention-action-text"><strong>{label}</strong><span>{detail}</span><span>{action.groupName}</span></div>
             {action.amountCents !== null && <span className="attention-action-amount">{money(action.amountCents)} <small>CAD</small></span>}
-            <ChevronRight className="attention-chevron" size={20} aria-hidden="true" />
+            <ArrowRight className="attention-arrow" size={20} aria-hidden="true" />
           </a>
         </li>;
       })}
     </ul>}
+    <button type="button" className="text-action" disabled={loading} onClick={refresh}>Refresh actions</button>
   </section>;
 }
