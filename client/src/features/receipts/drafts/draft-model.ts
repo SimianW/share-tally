@@ -19,6 +19,9 @@ export type EditorState = {
   /** What the editor shows and recovers. */
   local: ReceiptDraft;
   step: Step;
+  /** Browsing the split methods alone does not edit the draft. */
+  previewMode?: ReceiptData["mode"];
+  soloChosen?: boolean;
   operation: Operation;
   error: string;
   notice: string;
@@ -30,6 +33,8 @@ export type EditorEvent =
   | { type: "openFailed"; message: string }
   | { type: "reopened" }
   | { type: "removed"; message: string }
+  | { type: "previewed"; mode: ReceiptData["mode"] }
+  | { type: "participantsChosen"; participantIds: string[]; justMe: boolean }
   | { type: "edited"; patch: Partial<ReceiptData> }
   | { type: "imported"; data: ReceiptData }
   | { type: "photoCropped"; base64: string }
@@ -159,7 +164,7 @@ export function recoverable(recovered: ReceiptDraft | null, server: ReceiptDraft
 function adopt(state: EditorState, draft: ReceiptDraft): EditorState {
   const newest = newer(state.server, draft);
   const local = newest.billId ? { ...newest, initializationRevision: newest.revision } : newest;
-  return { ...state, server: newest, baseline: newest, local, step: newest.billId ? 2 : state.step };
+  return { ...state, server: newest, baseline: newest, local, previewMode: undefined, step: newest.billId ? 2 : state.step };
 }
 
 function clean(state: EditorState) {
@@ -282,6 +287,14 @@ export function reduceEditor(state: EditorState, event: EditorEvent): EditorStat
       return state.operation === "opening" ? { ...state, operation: "idle", error: event.message } : state;
     case "removed":
       return { ...state, operation: "ended", error: event.message, notice: "" };
+    case "previewed":
+      return editable(state) && state.step === 0 ? { ...state, previewMode: event.mode } : state;
+    case "participantsChosen":
+      if (!editable(state)) return state;
+      return {
+        ...state, soloChosen: event.justMe, notice: "",
+        local: { ...state.local, data: { ...state.local.data, participantIds: event.participantIds } },
+      };
     case "edited": {
       if (!editable(state)) return state;
       const data = { ...state.local.data, ...event.patch };
@@ -291,7 +304,7 @@ export function reduceEditor(state: EditorState, event: EditorEvent): EditorStat
     case "imported":
       if (!editable(state)) return state;
       return {
-        ...state, warnings: [], error: "", notice: "",
+        ...state, previewMode: undefined, soloChosen: false, warnings: [], error: "", notice: "",
         local: { ...state.local, data: event.data, pendingPhoto: null, photo: null },
       };
     case "photoCropped":
@@ -301,7 +314,7 @@ export function reduceEditor(state: EditorState, event: EditorEvent): EditorStat
         local: { ...state.local, pendingPhoto: event.base64, photo: { expiresAt: "", expired: false } },
       };
     case "stepChosen":
-      return editable(state) ? { ...state, step: event.step } : state;
+      return editable(state) ? { ...state, previewMode: undefined, step: event.step } : state;
     case "started":
       return allowed(state, event.operation) ? { ...state, operation: event.operation, error: "" } : state;
     case "saved":
@@ -321,7 +334,7 @@ export function reduceEditor(state: EditorState, event: EditorEvent): EditorStat
       // published bill accepts none. Otherwise preserve unrelated local edits for
       // the normal revision conflict.
       if (!clean(state) && !latest.billId && !processing(latest) && !processing(state.local)) return known;
-      const adopted = adopt(known, latest);
+      const adopted = adopt({ ...known, soloChosen: false }, latest);
       return processing(latest) && latest.data.mode === "items" ? { ...adopted, step: 1 } : adopted;
     }
     case "initiationStarted": {
@@ -337,7 +350,7 @@ export function reduceEditor(state: EditorState, event: EditorEvent): EditorStat
       return state.local.billId ? state : { ...state, local: { ...state.local, initializationRevision: undefined } };
     case "reloaded": {
       const adopted = adopt(state, event.draft);
-      return { ...adopted, step: openingStep(adopted.local, event.storedStep) };
+      return { ...adopted, soloChosen: false, step: openingStep(adopted.local, event.storedStep) };
     }
     case "finished":
       return state.operation === "ended" ? state : { ...state, operation: "idle" };

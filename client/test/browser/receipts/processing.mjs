@@ -293,6 +293,7 @@ async function lowConfidenceHints(env) {
     await expect(alice.getByRole("button", { name: "Confirm item", exact: true })).toHaveCount(0);
     await expect(alice.getByRole("button", { name: "Continue to sharing" })).toBeEnabled();
     await alice.getByRole("button", { name: "Continue to sharing" }).click();
+    await alice.getByRole("button", { name: "Everyone", exact: true }).click();
     await expect(alice.getByRole("button", { name: "Share bill", exact: true })).toBeEnabled();
     await stepButton("Items").click();
     await expect(alice.locator(".receipt-row-open").first()).toBeEnabled();

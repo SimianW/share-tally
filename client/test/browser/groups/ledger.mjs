@@ -99,7 +99,9 @@ async function repayments(env) {
   await alice.getByLabel('Bill title', { exact: true }).fill('After repayment');
   await alice.getByLabel('Total paid (CAD)', { exact: true }).fill('10.00');
   await expect(alice.getByLabel('Your share (CAD)', { exact: true })).toHaveCount(0);
-  await alice.getByRole('button', { name: 'Share bill' }).click();
+  await expect(alice.getByRole('button', { name: 'Share bill' })).toBeDisabled();
+  await alice.getByRole('button', { name: 'Just me', exact: true }).click();
+  await alice.getByRole('button', { name: 'Share with just me' }).click();
   await expect(billSummary(alice).getByText('In progress', { exact: true })).toBeVisible();
   await expect(shareTicket(alice)).toContainText('Not submitted yet');
   await alice.getByLabel('Your share (CAD)', { exact: true }).fill('10.00');

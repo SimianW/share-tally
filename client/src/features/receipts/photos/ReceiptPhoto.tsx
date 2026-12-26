@@ -47,6 +47,7 @@ export function ReceiptPhoto({
           <button type="button" className="receipt-photo-open" aria-label="View receipt photo" onClick={() => setOpen(true)}>
             <img src={source} alt="Original cropped receipt" onLoad={(event) => setDimensions({ width: event.currentTarget.naturalWidth, height: event.currentTarget.naturalHeight })} />
             <span className="receipt-zoom-hint"><Scan size={16} aria-hidden="true" /></span>
+            {review && <span className="receipt-view-label"><b>Receipt photo</b>View receipt</span>}
           </button>
         ) : <p>Loading photo…</p>}
         <small>Photos are kept for six months.</small>

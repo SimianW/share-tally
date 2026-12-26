@@ -26,6 +26,8 @@ async function notePhotos(env) {
   await alice.getByLabel('Total to split', { exact: true }).fill('30');
   await alice.getByRole('button', { name: 'Continue to people', exact: true }).click();
   await alice.getByLabel('Bill title', { exact: true }).fill('Costco run');
+  await alice.getByRole('button', { name: 'Everyone', exact: true }).click();
+  await alice.getByText('Notes & photos', { exact: true }).click();
   const photos = alice.getByRole('group', { name: 'Note photos' });
   const chooser = alice.getByLabel('Choose note photos', { exact: true });
   const add = photos.getByRole('button', { name: 'Add photos', exact: true });

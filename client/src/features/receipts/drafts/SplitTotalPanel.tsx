@@ -1,9 +1,7 @@
 import { type ReceiptData } from "@share-tally/domain/contracts/receipts";
-import { ArrowRight } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Info } from "lucide-react";
+import { useId, useState } from "react";
 import { amountText, parseMoney } from "../../../shared/money";
-import { Button } from "../../../shared/ui/Button";
-import { type Step } from "./draft-model";
 
 /** Cents for a valid, positive total, or the message explaining why it is not. */
 function parseTotal(text: string): number | string {
@@ -21,28 +19,19 @@ function parseTotal(text: string): number | string {
  * typed total is draft content at once, so saving, leaving and recovery keep it;
  * an invalid one leaves the draft without a total.
  */
-export function SplitTotalPanel({ mode, text, setText, update, setStep }: {
+export function SplitTotalPanel({ mode, text, setText, update }: {
   mode: ReceiptData["mode"];
   /** The typed total, kept by the step while the other panel shows. */
   text: string;
   setText: (text: string) => void;
   update: (patch: Partial<ReceiptData>) => void;
-  setStep: (step: Step) => void;
 }) {
-  const [error, setError] = useState("");
-  const input = useRef<HTMLInputElement>(null);
+  const [touched, setTouched] = useState(false);
+  const total = parseTotal(text);
+  const error = touched && typeof total === "string" ? total : "";
   const inputId = useId();
   const errorId = useId();
-  const proceed = () => {
-    const total = parseTotal(text);
-    if (typeof total === "string") {
-      setError(total);
-      input.current?.focus();
-      return;
-    }
-    update({ mode: "manual", totalCents: total });
-    setStep(2);
-  };
+  const helpId = useId();
   return (
     <section aria-label="Split by amount">
       <div className={error ? "split-total split-total-invalid" : "split-total"}>
@@ -50,27 +39,26 @@ export function SplitTotalPanel({ mode, text, setText, update, setStep }: {
         <div className="split-total-row">
           <span className="split-total-symbol" aria-hidden="true">$</span>
           <input
-            ref={input}
             id={inputId}
             inputMode="decimal"
             autoComplete="off"
             placeholder="0.00"
             value={text}
             aria-invalid={error ? true : undefined}
-            aria-describedby={errorId}
+            aria-describedby={error ? errorId : helpId}
             onChange={(e) => {
               const typed = e.target.value;
               const total = parseTotal(typed);
               const cents = typeof total === "number" ? total : null;
               setText(typed);
-              setError("");
+              setTouched(true);
               // An invalid total clears a By amount draft's total, so People
               // never opens with a stale one.
               if (cents !== null) update({ mode: "manual", totalCents: cents });
               else if (mode === "manual") update({ totalCents: null });
             }}
             onBlur={() => {
-              const total = parseTotal(text);
+              setTouched(true);
               if (typeof total === "number") setText(amountText(total));
             }}
             // Enter would otherwise submit the bill form. An input method
@@ -78,19 +66,16 @@ export function SplitTotalPanel({ mode, text, setText, update, setStep }: {
             onKeyDown={(e) => {
               if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
               e.preventDefault();
-              proceed();
+              setTouched(true);
+              if (typeof total === "number") e.currentTarget.form?.requestSubmit();
             }}
           />
           <span className="split-total-currency">CAD</span>
         </div>
       </div>
       <p id={errorId} className="split-total-error" aria-live="polite">{error}</p>
-      <div className="split-total-actions">
-        <p>Next, choose who’s in and whether it splits evenly.</p>
-        <Button onClick={proceed}>
-          Continue to people <ArrowRight size={16} aria-hidden="true" />
-        </Button>
-      </div>
+      <p className="split-total-help" id={helpId}>Choose who’s in next. Each person enters their own share after you share the bill.</p>
+      <p className="sharing-hint"><Info size={16} aria-hidden="true" /> Once everyone confirms, a difference of up to 5¢ goes to you.</p>
     </section>
   );
 }

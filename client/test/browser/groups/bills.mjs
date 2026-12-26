@@ -132,6 +132,7 @@ async function billSharing(env) {
   await alice.getByLabel('Total paid (CAD)', { exact: true }).fill('100.00');
   await alice.getByLabel('Total paid (CAD)', { exact: true }).fill('100.001');
   await expect(alice.getByLabel('Your share (CAD)', { exact: true })).toHaveCount(0);
+  await expect(alice.getByRole('button', { name: 'Share with just me' })).toHaveAccessibleDescription(/Enter a valid total/);
   await alice.getByRole('checkbox', { name: 'Bob', exact: true }).check();
   await alice.getByRole('button', { name: 'Share bill' }).click();
   assert.equal(await alice.getByLabel('Total paid (CAD)', { exact: true }).evaluate(el => el.validity.valid), false);

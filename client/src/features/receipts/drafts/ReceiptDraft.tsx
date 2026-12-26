@@ -1,6 +1,8 @@
 import { type Bill } from "@share-tally/domain/contracts/bills";
-import { ArrowLeft, ArrowRight, Check, Trash2 } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, Trash2, Users } from "lucide-react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { memberName } from "../../../shared/member-name";
+import { money } from "../../../shared/money";
 import { Button } from "../../../shared/ui/Button";
 import { Notification } from "../../../shared/ui/Notification";
 import { useNotePhotoApi } from "../../../shared/api/note-photos";
@@ -12,7 +14,7 @@ import { unassignedReceiptTaxMessage } from "../pricing/receipt-pricing";
 import { ReceiptReconciliation, ReceiptSummary } from "../review/ReceiptReview";
 import { DeleteDraftDialog } from './DeleteDraftDialog';
 import { DiscardChangesDialog } from "./DiscardChangesDialog";
-import { type Operation, type Step, canOpenStep, opened, itemsComplete, itemsReady, shareable, stepAvailable } from './draft-model';
+import { type EditorState, type Operation, type Step, canOpenStep, opened, itemsComplete, paidCents, shareable, stepAvailable } from './draft-model';
 import { ReceiptItemsStep } from "./ReceiptItemsStep";
 import { ReceiptSharingStep } from './ReceiptSharingStep';
 import { ReceiptSourceStep } from './ReceiptSourceStep';
@@ -26,6 +28,25 @@ const activityLabels: Partial<Record<Operation, string>> = {
   deleting: "Deleting…",
   initiating: "Sharing…",
 };
+
+const itemSteps = [[0, "Receipt"], [1, "Items"], [2, "People"]] as const satisfies readonly [Step, string][];
+const amountSteps = [[0, "Total"], [2, "People"]] as const satisfies readonly [Step, string][];
+
+function recipients(state: EditorState, members: GroupDetail["members"], ownId: string) {
+  const { participantIds } = state.local.data;
+  const includesMe = participantIds.includes(ownId);
+  const others = members.filter(m => m.id !== ownId && participantIds.includes(m.id));
+  const solo = includesMe && participantIds.length === 1;
+  const names = [...(includesMe ? ["You"] : []), ...others.map(m => memberName(m))];
+  const justMe = solo && !!(state.soloChosen || state.local.initializationRevision);
+  const complete = names.length === participantIds.length;
+  const ready = !!state.local.initializationRevision || (complete && includesMe && (!solo || justMe));
+  const hint = ready ? "" : !complete ? "Someone left the group. Choose the participants again."
+    : !includesMe ? "Select yourself as the person who paid."
+    : "Choose a friend or select “Just me”.";
+  const summary = justMe ? "Just you" : solo ? "You so far" : names.join(", ") || "Nobody yet";
+  return { summary, justMe, hint, ready };
+}
 
 export function ReceiptDraftForm({
   group,
@@ -49,7 +70,6 @@ export function ReceiptDraftForm({
   const opening = state.operation === "opening";
   const running = state.operation !== "idle";
   const [confirmDelete, setConfirmDelete] = useState(false);
-  const [notesOpen, setNotesOpen] = useState(false);
   // Split by item, an empty total paid follows the items; this shows its input anyway.
   const [enteringTotal, setEnteringTotal] = useState(false);
   const [replace, setReplace] = useState(false);
@@ -78,15 +98,41 @@ export function ReceiptDraftForm({
   // Leaving, deleting or sharing mid-upload could drop a photo on its way.
   const locked = running || !!draft.initializationRevision || processing || notePhotos.busy;
   const unassignedTaxMessage = unassignedReceiptTaxMessage(data);
-  const splitLegendId = useId();
-  const stepDone = [step > 0, step > 1 && itemsReady(data), false];
+  const mode = state.previewMode ?? data.mode;
+  const steps = mode === "manual" ? amountSteps : itemSteps;
+  const enteringAmount = step === 0 && mode === "manual";
+  const amountReady = data.mode === "manual" && (data.totalCents ?? 0) > 0;
+  const people = recipients(state, group.members, me.id);
+  const paid = paidCents(data);
+  const canShare = !running && !notePhotos.busy && people.ready && shareable(state);
+  const shareReviewId = useId();
+  const pageTitle = id ? "Continue your draft" : "New bill";
   const unavailable = state.operation === "ended" && !!state.error;
+  const actions = useRef<HTMLDivElement>(null);
+  const showingForm = !opening && !unavailable && opened(state);
+  useLayoutEffect(() => {
+    const bar = actions.current;
+    const form = bar?.closest("form");
+    if (!bar || !form) return;
+    const observer = new ResizeObserver(() => {
+      form.style.setProperty("--draft-actions-height", `${bar.offsetHeight}px`);
+    });
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [showingForm]);
+  const back = (
+    <Button variant="text" disabled={locked} onClick={() => editor.chooseStep(step === 2 && mode === "items" ? 1 : 0)}>
+      <ArrowLeft size={16} aria-hidden="true" /> Back
+    </Button>
+  );
+  const save = <Button variant="text" disabled={locked} onClick={() => void editor.saveAndClose()}>Save draft &amp; close</Button>;
   const form = (
     <div className="receipt-wizard">
       <header className="receipt-page-heading">
-        <Button variant="text" onClick={() => editor.requestClose()}> <ArrowLeft size={18} aria-hidden="true" /> Back to group</Button>
-        <div className="eyebrow">SHARETALLY / NEW BILL</div>
-        <h1>{id ? "Continue your draft" : "New bill"} <span>· {group.name}</span></h1>
+        <button type="button" aria-label={`Back to group · ${group.name}`} onClick={() => editor.requestClose()}>
+          <ChevronLeft size={16} aria-hidden="true" /> {group.name}
+        </button>
+        <h1 aria-label={`${pageTitle} · ${group.name}`}>{pageTitle}</h1>
       </header>
       {opening ? (
         <p>Opening draft…</p>
@@ -103,57 +149,45 @@ export function ReceiptDraftForm({
         <form
           className="bill-form"
           noValidate
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (processing || notePhotos.busy || step !== 2 || unassignedTaxMessage || !e.currentTarget.reportValidity()) return;
-            if (data.participantIds.includes(me.id) && shareable(state)) void editor.share();
+          onFocus={(event) => {
+            const target: HTMLElement = event.target;
+            if (target === stepHeading.current || actions.current?.contains(target) || target.closest("dialog")) return;
+            target.scrollIntoView({ block: "nearest" });
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (enteringAmount && amountReady && !locked) editor.chooseStep(2);
+            else if (canShare && event.currentTarget.reportValidity()) void editor.share();
           }}
         >
           <nav aria-label="New bill steps" className="receipt-steps">
-            {(["Receipt", "Items", "People"] as const).map(
-              (label, index) => (
-                <button
-                  type="button"
-                  key={label}
-                  aria-current={step === index ? "step" : undefined}
-                  disabled={!stepAvailable(state, index)}
-                  onClick={() => editor.chooseStep(index as Step)}
-                >
-                  <span>
-                    {stepDone[index] ? (
-                      <Check size={16} aria-hidden="true" />
-                    ) : (
-                      `0${index + 1}`
-                    )}
-                  </span>
-                  {label}
-                </button>
-              ),
-            )}
+            {steps.map(([target, label], index) => (
+              <button
+                type="button"
+                key={label}
+                aria-current={step === target ? "step" : undefined}
+                disabled={!stepAvailable(state, target) ||
+                  (target !== 0 && (mode !== data.mode || (enteringAmount && !amountReady)))}
+                onClick={() => { if (target !== step) editor.chooseStep(target); }}
+              >
+                <span>{target < step ? <Check size={16} aria-hidden="true" /> : index + 1}</span>
+                {label}
+              </button>
+            ))}
           </nav>
-          <h3 className="receipt-step-title" ref={stepHeading} tabIndex={-1}>
-            {
-              [
-                "How do you want to split it?",
-                "Check your items",
-                "Who’s sharing this bill?",
-              ][step]
-            }
-          </h3>
-          <p className="receipt-step-description">
-            {
-              [
-                "Go item by item, or share out one total. You can switch before you continue.",
-                "Check names and final costs. You can correct anything before sharing.",
-                "Pick who's in and check what you paid.",
-              ][step]
-            }
-          </p>
+          <h2 className="receipt-step-title" ref={stepHeading} tabIndex={-1}>
+            {["How do you want to split it?", "Check your items", "Who’s sharing this bill?"][step]}
+          </h2>
+          {step > 0 && <p className="receipt-step-description">
+            {step === 1 ? "Check the names and final prices before sharing."
+              : mode === "items" ? "You paid. Each person picks the items they bought."
+              : "You paid. Each person enters their own share."}
+          </p>}
           {editor.syncError && processing && <p role="status">{editor.syncError}</p>}
           <fieldset disabled={running || !!draft.initializationRevision || (processing && step !== 1)}>
             {step === 0 && (
               <ReceiptSourceStep key={`${reloads}:${state.baseline?.revision ?? 0}`} draft={draft} setFile={setFile} replace={replace} setReplace={setReplace}
-                scan={scan} update={editor.edit} setStep={editor.chooseStep} importBill={editor.importBill} />
+                mode={mode} setMode={editor.previewMode} scan={scan} update={editor.edit} setStep={editor.chooseStep} importBill={editor.importBill} />
             )}
             {step === 1 && data.mode === "items" && (
               <ReceiptItemsStep draft={draft} unassignedTaxMessage={unassignedTaxMessage} replace={replace}
@@ -162,8 +196,9 @@ export function ReceiptDraftForm({
             )}
             {step === 2 && (
               <ReceiptSharingStep data={data} group={group} ownId={me.id} update={editor.edit} setStep={editor.chooseStep}
-                notesOpen={notesOpen} setNotesOpen={setNotesOpen} enteringTotal={enteringTotal}
-                setEnteringTotal={setEnteringTotal} splitLegendId={splitLegendId}
+                chooseParticipants={editor.chooseParticipants} participantHint={people.hint}
+                showNotes={!!(data.notes || notePhotos.shown.length || notePhotos.error || notePhotos.pending.some(photo => photo.error))}
+                enteringTotal={enteringTotal} setEnteringTotal={setEnteringTotal}
                 notePhotos={<NotePhotoEditor photos={notePhotos} disabled={running || !!draft.initializationRevision || processing} />} />
             )}
           </fieldset>
@@ -216,50 +251,6 @@ export function ReceiptDraftForm({
             <p>We didn't hear back. Retrying sends the same bill.</p>
           )}
 
-          <div className={`receipt-wizard-actions${step === 1 ? " receipt-review-footer" : ""}`}>
-            {step === 1 && <ReceiptReconciliation data={data} processing={processing} openSummary={() => setSummaryOpen(true)} />}
-            <div>
-              {step > 0 && (
-                <Button
-                  variant="text"
-                  disabled={locked}
-                  onClick={() =>
-                    editor.chooseStep(step === 2 && data.mode === "manual" ? 0 : (step - 1) as Step)
-                  }
-                >
-                  <ArrowLeft size={16} aria-hidden="true" /> Back
-                </Button>
-              )}
-              <Button
-                variant="text"
-                disabled={locked}
-                onClick={() => void editor.saveAndClose()}
-              >
-                Save draft & close
-              </Button>
-              {id && (
-                <Button
-                  variant="text"
-                  className="draft-delete-text"
-                  disabled={locked}
-                  onClick={() => setConfirmDelete(true)}
-                >
-                  <Trash2 size={16} /> Delete draft
-                </Button>
-              )}
-            </div>
-            {step === 1 && (
-              <Button onClick={() => editor.chooseStep(2)} disabled={running || processing || !canOpenStep(data, 2)}>
-                Continue to sharing <ArrowRight size={16} aria-hidden="true" />
-              </Button>
-            )}
-            {step === 2 && (
-              <Button type="submit" disabled={running || notePhotos.busy || !data.participantIds.includes(me.id) || !shareable(state)}>
-                {draft.initializationRevision ? "Retry sharing" : "Share bill"}
-                <ArrowRight size={16} aria-hidden="true" />
-              </Button>
-            )}
-          </div>
           {step === 1 && !processing && !canOpenStep(data, 2) && (
             <p className="receipt-step-description">
               {!data.items.length
@@ -269,6 +260,41 @@ export function ReceiptDraftForm({
                   : "Assign the receipt tax to an item to continue."}
             </p>
           )}
+          {step > 0 && <div className="draft-management">
+            {step === 1 ? back : save}
+          </div>}
+          <div ref={actions} className={`receipt-wizard-actions${step === 1 ? " receipt-review-footer" : ""}`}>
+            {step === 1 && <ReceiptReconciliation data={data} processing={processing} openSummary={() => setSummaryOpen(true)} />}
+            {step === 2 && <div id={shareReviewId} className="sharing-review" aria-live="polite">
+              <Users size={20} aria-hidden="true" />
+              <div><small>Sharing with</small><b>{people.summary}</b></div>
+              {paid !== null && paid > 0 && <strong>{money(paid)}</strong>}
+              <span className="sharing-invalid-amount">Enter a valid total.</span>
+              {!data.title.trim() && <p>Enter a bill title to share.</p>}
+            </div>}
+            <div className="draft-action-buttons">
+              {enteringAmount && (
+                <Button type="submit" disabled={locked || !amountReady}>
+                  Continue to people <ArrowRight size={16} aria-hidden="true" />
+                </Button>
+              )}
+              {step === 2 ? back : save}
+              {step === 1 && (
+                <Button onClick={() => editor.chooseStep(2)} disabled={running || processing || !canOpenStep(data, 2)}>
+                  Continue to sharing <ArrowRight size={16} aria-hidden="true" />
+                </Button>
+              )}
+              {step === 2 && (
+                <Button type="submit" disabled={!canShare} describedBy={shareReviewId}>
+                  {draft.initializationRevision ? "Retry sharing" : people.justMe ? "Share with just me" : "Share bill"}
+                  <ArrowRight size={16} aria-hidden="true" />
+                </Button>
+              )}
+            </div>
+          </div>
+          {id && <Button variant="text" className="draft-delete-text" disabled={locked} onClick={() => setConfirmDelete(true)}>
+            <Trash2 size={16} aria-hidden="true" /> Delete draft
+          </Button>}
         </form>
       )}
     </div>

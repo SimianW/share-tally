@@ -28,6 +28,8 @@ const typedTotal = ({ data }: ReceiptDraft) =>
  */
 export function ReceiptSourceStep({
   draft,
+  mode,
+  setMode,
   setFile,
   replace,
   setReplace,
@@ -38,6 +40,8 @@ export function ReceiptSourceStep({
 }: {
   importBill: (data: BillFileDraft) => Promise<boolean>;
   draft: ReceiptDraft;
+  mode: Mode;
+  setMode: (mode: Mode) => void;
   setFile: (file: File | null) => void;
   replace: boolean;
   setReplace: (value: boolean) => void;
@@ -45,7 +49,6 @@ export function ReceiptSourceStep({
   update: (patch: Partial<ReceiptData>) => void;
   setStep: (step: Step) => void;
 }) {
-  const [mode, setMode] = useState<Mode>(draft.data.mode);
   // Held here so a typed total survives a look at the other panel.
   const [totalText, setTotalText] = useState(() => typedTotal(draft));
   const reducedMotion = useReducedMotion();
@@ -61,6 +64,7 @@ export function ReceiptSourceStep({
           { value: "manual", content: <><Divide aria-hidden="true" /> By amount</> },
         ]}
       />
+      <BillFileImport draft={draft.data} apply={importBill} typeItems={() => { update({ mode: "items" }); setStep(1); }} />
       {/* Each panel enters from the side of the option that shows it. */}
       <motion.div
         key={mode}
@@ -73,10 +77,9 @@ export function ReceiptSourceStep({
           <ItemSource draft={draft} setFile={setFile} replace={replace} setReplace={setReplace}
             scan={scan} update={update} />
         ) : (
-          <SplitTotalPanel mode={draft.data.mode} text={totalText} setText={setTotalText} update={update} setStep={setStep} />
+          <SplitTotalPanel mode={draft.data.mode} text={totalText} setText={setTotalText} update={update} />
         )}
       </motion.div>
-      <BillFileImport draft={draft.data} apply={importBill} typeItems={() => { update({ mode: "items" }); setStep(1); }} />
     </div>
   );
 }
@@ -101,7 +104,7 @@ function ItemSource({
       <div className="receipt-source">
         <ReceiptText className="receipt-source-icon" size={28} strokeWidth={1.8} aria-hidden="true" />
         <div>
-          <h4>{draft.photo ? "Your receipt" : "Scan a receipt"}</h4>
+          <h3>{draft.photo ? "Your receipt" : "Scan a receipt"}</h3>
           <p>Take or choose a photo, crop it, and the items are read for you.</p>
         </div>
         <div className="receipt-upload" role="group" aria-label="Add a receipt photo">

@@ -154,7 +154,7 @@ async function importBillFile(env) {
   await expect(bob.getByLabel('Bill title', { exact: true })).toHaveValue('Weekly groceries');
   await expect(bob.getByLabel('Total paid (CAD)', { exact: true })).toHaveValue('32.00');
   await expect(bob.getByRole('checkbox', { checked: true })).toHaveCount(0);
-  await expect(bob.getByText('You paid this bill · You’re the initiator', { exact: true })).toBeVisible();
+  await expect(bob.getByText('You paid. Each person picks the items they bought.', { exact: true })).toBeVisible();
   const today = await bob.evaluate(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
@@ -219,7 +219,7 @@ async function replaceDraft(env) {
   await expect(alice.getByLabel('Bill title', { exact: true })).toHaveValue('Draft to keep');
   await expect(alice.getByLabel('Purchase date', { exact: true })).toHaveValue('2026-09-24');
   await expect(alice.getByRole('checkbox', { name: 'You', exact: true })).toBeChecked();
-  await stepButton('Receipt').click();
+  await stepButton('Total').click();
   await pick();
   await confirm.getByRole('button', { name: 'Replace draft', exact: true }).click();
   await expect(alice.getByRole('heading', { name: 'Who’s sharing this bill?' })).toBeVisible();
