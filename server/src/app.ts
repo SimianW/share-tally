@@ -8,8 +8,9 @@ import { syncDisplayNames } from './workflows/sync-display-names.js';
 import { getGroupUser } from './identity/users.js';
 import { requireMember } from './groups/group-access.js';
 import { createRepaymentsRouter } from './repayments/repayment-routes.js';
-import { profileAvatars } from './identity/avatar-profile.js';
-import { createAvatarReader, type AvatarLookup } from './identity/avatars.js';
+import { profileAvatarLookup } from './identity/avatar-profile.js';
+import type { AvatarLookup } from './identity/avatar-cache.js';
+import { createAvatarReader } from './identity/avatars.js';
 import { createBillsRouter } from './bills/bill-routes.js';
 import { checkDatabase, db } from './db/index.js';
 import { BillError } from "./shared/bill-error.js";
@@ -42,10 +43,7 @@ type Authentication = {
 // Authentication is the external boundary replaced by the test entry point.
 // Normal startup supplies no override and always uses Clerk verification.
 export function createApp(auth: Authentication = {
-  avatarUrl: async id => {
-    const user = await clerkClient.users.getUser(id);
-    return profileAvatars(user);
-  },
+  avatarUrl: profileAvatarLookup(id => clerkClient.users.getUser(id)),
   middleware: clerkMiddleware(),
   expiresAt: req => (getAuth(req).sessionClaims?.exp ?? 0) * 1000,
   userId: (req) => {
