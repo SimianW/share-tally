@@ -9,12 +9,14 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { startDatabaseProxy, type DatabaseProxy } from './database-proxy.js';
 import type { Bill, ListedBill } from '@share-tally/domain/contracts/bills';
 import type { GroupLedger, Summary } from '@share-tally/domain/contracts/ledger';
 import type { ListedGroup } from '@share-tally/domain/contracts/groups';
 
 let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool;
+let proxy: DatabaseProxy | undefined;
 let child: ChildProcess | undefined;
 let baseUrl: string;
 
@@ -23,9 +25,10 @@ before(async () => {
   container = await new PostgreSqlContainer('postgres:17.6-alpine').start();
   pool = new Pool({ connectionString: container.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  proxy = await startDatabaseProxy(container.getHost(), container.getPort());
   const running = fork(new URL('./server-process.ts', import.meta.url), {
     execArgv: ['--import=tsx'],
-    env: { PATH: process.env.PATH, DATABASE_URL: container.getConnectionUri() },
+    env: { PATH: process.env.PATH, DATABASE_URL: proxy.url(container.getConnectionUri()) },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   child = running;
@@ -53,7 +56,7 @@ after(async () => {
       try { await exited; } finally { clearTimeout(timer); }
     }
   } finally {
-    try { await pool?.end(); } finally { await container?.stop(); }
+    try { await pool?.end(); } finally { proxy?.close(); await container?.stop(); }
   }
 });
 
@@ -78,7 +81,8 @@ const region = (group: GroupKey, index: number, item: number) => ({
   pageNumber: group === 'A' ? 1 : 2,
   polygon: [index + item + 0.1, 0.2, index + item + 0.3, 0.2, index + item + 0.3, 0.4, index + item + 0.1, 0.4],
 });
-const sentinels = ['PRIVATE_CONTENT', 'PRIVATE_PRODUCT_CODE', 'PRIVATE_PRICE_REGION', 'PRIVATE_CONFIDENCE', 'PRIVATE_TAX_DETAILS', 'PRIVATE_RAW_ANALYSIS'];
+const sentinels = ['PRIVATE_CONTENT', 'PRIVATE_PRODUCT_CODE', 'PRIVATE_PRICE_REGION', 'PRIVATE_CONFIDENCE', 'PRIVATE_TAX_DETAILS', 'PRIVATE_RAW_ANALYSIS', 'PRIVATE_REQUEST_PAYLOAD'];
+const requestPayload = JSON.stringify({ marker: 'PRIVATE_REQUEST_PAYLOAD' });
 const receipt = { subtotalCents: 600, taxCents: 0, discountCents: 0, extraCents: 0, pricesIncludeTax: false, totalCents: 605 };
 
 async function fixture(size: number) {
@@ -100,7 +104,7 @@ async function fixture(size: number) {
   for (let index = 0; index < 2; index++) {
     await pool.query(`INSERT INTO bills (id,group_id,initiator_id,request_id,request_payload,title,purchase_date,total_cents,mode,created_at,completed_at,adjustment_cents)
       VALUES ($1,$2,$3,$4,$5,$6,'2025-01-01',300,'manual',$7,$8,$9)`,
-      [manualId(index), groups.A, users.alice, uuid(10, index + 1), '{}', `Manual ${index}`, createdAt, index === 0 ? confirmedAt : null, index === 0 ? 0 : null]);
+      [manualId(index), groups.A, users.alice, uuid(10, index + 1), requestPayload, `Manual ${index}`, createdAt, index === 0 ? confirmedAt : null, index === 0 ? 0 : null]);
     for (const [user, amount] of [[users.alice, 100], [users.bob, 200], [users.carol, 0]] as const) {
       await pool.query('INSERT INTO bill_shares (bill_id,user_id,amount_cents,confirmed_at) VALUES ($1,$2,$3,$4)',
         [manualId(index), user, amount, index === 0 ? confirmedAt : null]);
@@ -122,7 +126,7 @@ async function insertItemBill(group: GroupKey, index: number) {
   const canceled = index % 3 === 2;
   await pool.query(`INSERT INTO bills (id,group_id,initiator_id,request_id,request_payload,title,purchase_date,total_cents,mode,created_at,completed_at,adjustment_cents,canceled_at,revision,receipt,frozen_tax_base_cents,frozen_discount_base_cents,frozen_extra_base_cents)
     VALUES ($1,$2,$3,$4,$5,$6,'2025-01-01',605,'items',$7,$8,$9,$10,7,$11,0,600,600)`,
-    [billId(group, index), groups[group], group === 'A' ? users.alice : users.bob, uuid(group === 'A' ? 13 : 14, index + 1), '{}', `${group} item bill ${index}`, createdAt, complete ? confirmedAt : null, complete ? 5 : null, canceled ? confirmedAt : null, JSON.stringify(receipt)]);
+    [billId(group, index), groups[group], group === 'A' ? users.alice : users.bob, uuid(group === 'A' ? 13 : 14, index + 1), requestPayload, `${group} item bill ${index}`, createdAt, complete ? confirmedAt : null, complete ? 5 : null, canceled ? confirmedAt : null, JSON.stringify(receipt)]);
   // Insertion order differs from position order; equal positions test the id tie-break.
   for (const item of [2, 0, 1]) {
     const cost = [120, 180, 300][item]!;
@@ -341,6 +345,15 @@ for (const size of sizes) {
     }
   });
 }
+
+test('bill reads leave the creation request in the database', async () => {
+  await fixture(1);
+  for (const [path, title] of [[endpoints.bills, 'A item bill 0'], [endpoints.single, 'A item bill 0'], [`/bills/${manualId(0)}`, 'Manual 0']] as const) {
+    const bytes = await proxy!.receivedDuring(() => get(path));
+    assert.ok(bytes.includes(title), `${path} reads the bill through the proxy`);
+    assert.ok(!bytes.includes('PRIVATE_REQUEST_PAYLOAD'), `${path} fetched the creation request`);
+  }
+});
 
 test('read query counts stay fixed across 1, 10 and 100 item bills', async t => {
   console.log('Bill read measurements (endpoint | items | queries | median ms)');
