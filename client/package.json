@@ -14,6 +14,7 @@
   "scripts": {
     "dev": "node ../scripts/build-domain.mjs && vite",
     "build": "node ../scripts/build-domain.mjs && tsc -b && vite build",
+    "typecheck": "node ../scripts/build-domain.mjs && tsc -b",
     "lint": "eslint . && node scripts/check-tokens.mjs && node scripts/check-module-boundaries.mjs",
     "preview": "vite preview",
     "generate:emoji": "node scripts/generate-emoji-data.mjs",
