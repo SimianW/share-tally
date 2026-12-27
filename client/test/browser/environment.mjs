@@ -135,8 +135,8 @@ export async function startEnvironment({ backend = true, remoteHost = null, firs
     await mkdir(screenshots, { recursive: true });
 
     // A page in its own browser context, signed in as `identity` (or signed out when null).
-    async function pageFor(identity, viewport) {
-      const context = await browser.newContext({ viewport, permissions: ['clipboard-read', 'clipboard-write'] });
+    async function pageFor(identity, viewport, { hasTouch = false } = {}) {
+      const context = await browser.newContext({ viewport, hasTouch, permissions: ['clipboard-read', 'clipboard-write'] });
       if (identity) await context.addInitScript(token => {
         if (!sessionStorage.getItem('smoke-initialized')) {
           localStorage.setItem('smoke-token', token);

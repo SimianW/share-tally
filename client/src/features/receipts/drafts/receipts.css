@@ -399,6 +399,8 @@
   gap: var(--space-2);
   margin-top: var(--space-2);
   border-bottom: 2px solid var(--line);
+  /* Set here, not on the input: the touch font floor in index.css sizes inputs from their parent. */
+  font: 800 clamp(34px, 10.5vw, 56px)/1.05 var(--font-heading);
   transition: border-color 0.15s;
 }
 .split-total:focus-within .split-total-row {
@@ -417,9 +419,9 @@
   border-radius: 0;
   background: transparent;
   color: var(--ink);
-  font: 800 clamp(34px, 10.5vw, 56px)/1.05 var(--font-heading);
+  font: inherit;
   font-variant-numeric: tabular-nums;
-  letter-spacing: -2px;
+  letter-spacing: -.04em;
   caret-color: var(--accent-decoration);
 }
 /* The shared focus ring goes around the card instead of the bare input. */
@@ -440,8 +442,7 @@
   border-radius: 999px;
   background: var(--surface-sunken);
   color: var(--ink-secondary);
-  font-size: 13px;
-  font-weight: 700;
+  font: 700 13px/1.5 var(--font-body);
   letter-spacing: 0.3px;
 }
 .split-method .split-total-error {

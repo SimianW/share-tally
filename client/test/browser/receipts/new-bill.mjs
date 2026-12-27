@@ -441,6 +441,24 @@ async function splitMethodEntry(env) {
   await alice.getByRole("button", { name: "Delete draft", exact: true }).click();
   await expect.poll(async () => (await api(`/groups/${group.id}/receipt-drafts`)).drafts.length).toBe(0);
 
+  // Touch screens raise small inputs to 16px, which must not shrink the large amount.
+  const phone = await env.pageFor("alice-token", { width: 390, height: 844 }, { hasTouch: true });
+  await phone.goto(newBillRoute);
+  await phone.getByRole("radio", { name: "By amount" }).check();
+  const phoneTotal = phone.getByLabel("Total to split", { exact: true });
+  const fontSize = element => parseFloat(getComputedStyle(element).fontSize);
+  assert.ok(await phone.evaluate(() => matchMedia("(pointer: coarse)").matches));
+  assert.ok(await phoneTotal.evaluate(fontSize) >= await phone.locator(".split-total-symbol").evaluate(fontSize),
+    "The amount must not be smaller than its currency symbol");
+  // Leaving the untouched field is not a mistake yet; clearing a typed amount is.
+  await phoneTotal.focus();
+  await phoneTotal.blur();
+  await expect(phoneTotal).not.toHaveAttribute("aria-invalid");
+  await phoneTotal.fill("5");
+  await phoneTotal.clear();
+  await expect(phone.getByText("Enter the total to split.", { exact: true })).toBeVisible();
+  await phone.context().close();
+
   // An amount must be a positive CAD amount before continuing.
   await alice.getByRole("button", { name: "New bill", exact: true }).click();
   await expectNewBillRoute();
