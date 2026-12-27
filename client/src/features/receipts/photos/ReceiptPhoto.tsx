@@ -5,14 +5,14 @@ import { useReceiptApi } from "../api";
 import { ReceiptPhotoViewer } from "./ReceiptPhotoViewer";
 export function ReceiptPhoto({
   id,
-  version = 0,
+  version,
   expired = false,
   localPhoto,
   review = false,
   subject,
 }: {
   id: string;
-  version?: number;
+  version: string;
   expired?: boolean;
   localPhoto?: string;
   review?: boolean;
@@ -26,7 +26,7 @@ export function ReceiptPhoto({
   useEffect(() => {
     if (expired && !localPhoto) return;
     return loadPhotoResource(
-      signal => localPhoto ? Promise.resolve(localPhotoBlob(localPhoto)) : api.photo(id, signal),
+      () => localPhoto ? Promise.resolve(localPhotoBlob(localPhoto)) : api.photo(id, version),
       url => { setImage(url); setError(''); },
       () => setError('Photo unavailable or expired.'),
     );

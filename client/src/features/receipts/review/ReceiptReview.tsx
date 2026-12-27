@@ -16,7 +16,7 @@ function itemNeedsCheck(item: ReceiptDraftItem) {
   return item.needsCheck ?? (item.amountCents === null);
 }
 
-export function ReceiptReviewItems({ items, change, mode = "review", hasFrozenRate = true, processing = false, processingStatus = "ready", scanned = false, onConfirm, photo }: { items: ReceiptDraftItem[]; change: (items: ReceiptDraftItem[]) => void; mode?: "review" | "correction"; hasFrozenRate?: boolean; processing?: boolean; processingStatus?: "ready" | "processing" | "fallback"; scanned?: boolean; onConfirm?: (itemId: string, flag: "needsCheck" | "taxNotChecked") => Promise<boolean>; photo?: { id: string; version: number; pages?: { pageNumber: number; width: number; height: number; unit: string }[] } }) {
+export function ReceiptReviewItems({ items, change, mode = "review", hasFrozenRate = true, processing = false, processingStatus = "ready", scanned = false, onConfirm, photo }: { items: ReceiptDraftItem[]; change: (items: ReceiptDraftItem[]) => void; mode?: "review" | "correction"; hasFrozenRate?: boolean; processing?: boolean; processingStatus?: "ready" | "processing" | "fallback"; scanned?: boolean; onConfirm?: (itemId: string, flag: "needsCheck" | "taxNotChecked") => Promise<boolean>; photo?: { id: string; version: string; pages?: { pageNumber: number; width: number; height: number; unit: string }[] } }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [filter, setFilter] = useState<"all" | "needs-check" | "tax-not-checked">("all");
   const [readyDismissed, setReadyDismissed] = useState(false);
