@@ -406,6 +406,9 @@ test('departure keeps shared history readable by remaining members, purges only 
   const carolsNote = await draft(carols, group.carol, null);
   const billNote = (await pool.query('INSERT INTO note_photos (bill_id, position, bytes) VALUES ($1, 0, $2) RETURNING id', [billId, Buffer.from('bill note')])).rows[0].id;
   const before = await json(await api(`/groups/${group.id}/bills`, 'carol-token'));
+  // The list has no items, so Bob's claim is compared through the bill's own read.
+  const billBefore = await json(await api(`/bills/${billId}`, 'carol-token'));
+  assert.equal(billBefore.bill.items[0].claims[0].userId, group.bob);
 
   await json(await leave(group.id, 'bob-token'));
   const count = async (sql: string, ids: string[]) => (await pool.query(sql, [ids])).rows[0].n;
@@ -419,6 +422,7 @@ test('departure keeps shared history readable by remaining members, purges only 
   // Remaining members still read the whole history, naming Bob.
   const after = await json(await api(`/groups/${group.id}/bills`, 'carol-token'));
   assert.deepEqual(after.bills, before.bills);
+  assert.deepEqual(await json(await api(`/bills/${billId}`, 'carol-token')), billBefore);
   assert.deepEqual(after.repayments, before.repayments);
   assert.deepEqual(after.ledger.entries, before.ledger.entries);
   assert.deepEqual(after.ledger.formerMembers, [{ userId: group.bob, displayName: 'Bob', netCents: 0 }]);

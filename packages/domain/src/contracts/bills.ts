@@ -41,6 +41,8 @@ export type Bill = {
     confirmedAt: string | null;
   }[];
 };
+/** A bill in its group's list. Only the bill's own read carries its items, claims and receipt photo. */
+export type ListedBill = Omit<Bill, 'items' | 'photo'>;
 export type BillDraft = {
   requestId: string;
   title: string;

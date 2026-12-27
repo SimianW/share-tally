@@ -9,7 +9,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import type { Bill } from '@share-tally/domain/contracts/bills';
+import type { Bill, ListedBill } from '@share-tally/domain/contracts/bills';
 import type { GroupLedger, Summary } from '@share-tally/domain/contracts/ledger';
 import type { ListedGroup } from '@share-tally/domain/contracts/groups';
 
@@ -181,8 +181,8 @@ async function get(path: string, token = 'alice-token', counted = true) {
   return { text, queries: header === null ? null : Number(header) };
 }
 
-type GroupBills = { bills: Bill[]; ledger: GroupLedger; summary: Summary; repayments: { id: string; status: string }[] };
-function assertItemBill(bill: Bill, group: GroupKey, index: number) {
+type GroupBills = { bills: ListedBill[]; ledger: GroupLedger; summary: Summary; repayments: { id: string; status: string }[] };
+function assertListedBill(bill: ListedBill, group: GroupKey, index: number) {
   assert.equal(bill.id, billId(group, index));
   assert.equal(bill.groupId, groups[group]);
   assert.equal(bill.mode, 'items');
@@ -190,6 +190,15 @@ function assertItemBill(bill: Bill, group: GroupKey, index: number) {
   assert.equal(bill.completedAt, index % 3 === 0 ? confirmedAt : null);
   assert.equal(bill.canceledAt, index % 3 === 2 ? confirmedAt : null);
   assert.equal(bill.adjustmentCents, index % 3 === 0 ? 5 : null);
+  assert.deepEqual(bill.participants.map(p => ({ userId: p.userId, amountCents: p.amountCents, confirmedAt: p.confirmedAt, isCurrentUser: p.isCurrentUser })),
+    members(group).map(userId => ({ userId, amountCents: index % 3 === 0 ? (userId === users.alice ? 200 : userId === users.bob ? 400 : 0) : (userId === users.alice ? 40 : null), confirmedAt: index % 3 === 0 ? confirmedAt : null, isCurrentUser: userId === users.alice })));
+  assert.equal(bill.submittedCents, index % 3 === 0 ? 600 : 40);
+  assert.equal(bill.differenceCents, index % 3 === 0 ? 5 : 565);
+  assert.equal(bill.confirmedCount, index % 3 === 0 ? members(group).length : 0);
+}
+
+function assertItemBill(bill: Bill, group: GroupKey, index: number) {
+  assertListedBill(bill, group, index);
   assert.deepEqual(bill.items?.map(item => item.id), [1, 2, 0].map(item => itemId(group, index, item)));
   for (const item of [0, 1, 2]) {
     const actual: NonNullable<Bill['items']>[number] = bill.items!.find(row => row.id === itemId(group, index, item))!;
@@ -212,11 +221,29 @@ function assertItemBill(bill: Bill, group: GroupKey, index: number) {
     draftId: draftId(group, index), expiresAt: index % 3 === 0 ? expiresAt : expiredAt,
     expired: index % 3 === 1, ...(index % 3 === 0 ? { pages } : {}),
   });
-  assert.deepEqual(bill.participants.map(p => ({ userId: p.userId, amountCents: p.amountCents, confirmedAt: p.confirmedAt, isCurrentUser: p.isCurrentUser })),
-    members(group).map(userId => ({ userId, amountCents: index % 3 === 0 ? (userId === users.alice ? 200 : userId === users.bob ? 400 : 0) : (userId === users.alice ? 40 : null), confirmedAt: index % 3 === 0 ? confirmedAt : null, isCurrentUser: userId === users.alice })));
-  assert.equal(bill.submittedCents, index % 3 === 0 ? 600 : 40);
-  assert.equal(bill.differenceCents, index % 3 === 0 ? 5 : 565);
-  assert.equal(bill.confirmedCount, index % 3 === 0 ? members(group).length : 0);
+}
+
+// Bill, item, claim itemId, photo draftId, regions and ledger/repayment IDs
+// are all independently group-specific, not just the top-level bill filter.
+function assertNothingFrom(other: GroupKey, count: number, text: string) {
+  assert.ok(!text.includes(groups[other]));
+  assert.ok(!text.includes(`${other} item`));
+  for (let index = 0; index < count; index++) {
+    assert.ok(!text.includes(billId(other, index)));
+    assert.ok(!text.includes(draftId(other, index)));
+    for (const item of [0, 1, 2]) assert.ok(!text.includes(itemId(other, index, item)));
+  }
+}
+
+// A group's list leaves items, claims and the receipt photo to GET /bills/:id.
+function assertNoItemDetails(list: GroupBills, group: GroupKey, count: number) {
+  for (const bill of list.bills) for (const field of ['items', 'photo']) assert.ok(!(field in bill), `listed bill has ${field}`);
+  const text = JSON.stringify(list);
+  assert.ok(!text.includes('PRINTED '));
+  for (let index = 0; index < count; index++) {
+    assert.ok(!text.includes(draftId(group, index)));
+    for (const item of [0, 1, 2]) assert.ok(!text.includes(itemId(group, index, item)));
+  }
 }
 
 const sizes = [1, 10, 100] as const;
@@ -239,37 +266,32 @@ for (const size of sizes) {
     assert.deepEqual(groupB.bills.map(bill => bill.id), [billId('B', 0), billId('B', 1), billId('B', 2)]);
     for (const [group, result] of [['A', groupA], ['B', groupB]] as const) {
       const other: GroupKey = group === 'A' ? 'B' : 'A';
-      const text = JSON.stringify(result);
-      // Bill, item, claim itemId, photo draftId, regions and ledger/repayment IDs
-      // are all independently group-specific, not just the top-level bill filter.
-      assert.ok(!text.includes(groups[other]));
-      assert.ok(!text.includes(`${other} item`));
-      for (let index = 0; index < (other === 'A' ? size : 3); index++) {
-        assert.ok(!text.includes(billId(other, index)));
-        assert.ok(!text.includes(draftId(other, index)));
-        for (const item of [0, 1, 2]) assert.ok(!text.includes(itemId(other, index, item)));
-      }
+      const otherCount = other === 'A' ? size : 3;
+      assertNothingFrom(other, otherCount, JSON.stringify(result));
       const count = group === 'A' ? size : 3;
+      assertNoItemDetails(result, group, count);
+      // Every bill's own read, covering live, expired and missing photos.
       for (let index = 0; index < count; index++) {
-        assertItemBill(result.bills.find(bill => bill.id === billId(group, index))!, group, index);
-      }
-      // Exercise single reads independently for live, expired and missing photos.
-      for (let index = 0; index < Math.min(count, 3); index++) {
-        const single = JSON.parse((await get(`/bills/${billId(group, index)}`)).text) as { bill: Bill };
-        assertItemBill(single.bill, group, index);
-        assert.deepEqual(single.bill, result.bills.find(bill => bill.id === single.bill.id));
+        const listed = result.bills.find(bill => bill.id === billId(group, index))!;
+        assertListedBill(listed, group, index);
+        const { text } = await get(`/bills/${billId(group, index)}`);
+        assertNothingFrom(other, otherCount, text);
+        const { bill } = JSON.parse(text) as { bill: Bill };
+        assertItemBill(bill, group, index);
+        const { items: _items, photo: _photo, ...rest } = bill;
+        assert.deepEqual(rest, listed, 'both reads agree on everything but the item details');
       }
     }
     for (const index of [0, 1]) {
       const manual = groupA.bills.find(bill => bill.id === manualId(index))!;
       assert.equal(manual.mode, 'manual');
       assert.equal(manual.totalCents, 300);
-      assert.equal(manual.items, undefined);
-      assert.equal(manual.photo, undefined);
       assert.deepEqual(manual.participants.map(p => p.amountCents), [100, 200, 0]);
       assert.equal(manual.completedAt, index === 0 ? confirmedAt : null);
       assert.equal(manual.adjustmentCents, index === 0 ? 0 : null);
       const single = JSON.parse((await get(`/bills/${manual.id}`)).text) as { bill: Bill };
+      assert.equal(single.bill.items, undefined);
+      assert.equal(single.bill.photo, undefined);
       assert.deepEqual(single.bill, manual);
     }
     const netA = { 1: 550, 10: 1750, 100: 13750 }[size];

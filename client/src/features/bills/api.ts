@@ -1,7 +1,7 @@
 import { createTransport } from '../../shared/api/transport';
 import { useSyncSession } from '../../shared/api/SyncSession';
 import type { AttentionAction } from '@share-tally/domain/contracts/attention';
-import type { Bill, BillEdit, ShareInput } from '@share-tally/domain/contracts/bills';
+import type { Bill, BillEdit, ListedBill, ShareInput } from '@share-tally/domain/contracts/bills';
 import type { GroupLedger, Summary } from '@share-tally/domain/contracts/ledger';
 import type { Repayment, RepaymentDraft } from '@share-tally/domain/contracts/repayments';
 import { useMemo } from "react";
@@ -27,7 +27,7 @@ export function useBillApi() {
       attention: (signal?: AbortSignal) =>
         request<{ actions: AttentionAction[] }>("/attention", "GET", undefined, signal),
       list: (id: string, signal?: AbortSignal) =>
-        cachedRead<{ bills: Bill[]; repayments: Repayment[]; summary: Summary; ledger: GroupLedger }>(cache, `/groups/${encodeURIComponent(id)}/bills`, signal),
+        cachedRead<{ bills: ListedBill[]; repayments: Repayment[]; summary: Summary; ledger: GroupLedger }>(cache, `/groups/${encodeURIComponent(id)}/bills`, signal),
       recordRepayment: (id: string, draft: RepaymentDraft) =>
         request<{ repayment: Repayment }>(`/groups/${encodeURIComponent(id)}/repayments`, "POST", draft),
       decideRepayment: (id: string, decision: 'confirmed' | 'rejected') =>
