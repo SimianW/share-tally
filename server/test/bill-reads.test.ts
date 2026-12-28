@@ -346,15 +346,6 @@ for (const size of sizes) {
   });
 }
 
-test('bill reads leave the creation request in the database', async () => {
-  await fixture(1);
-  for (const [path, title] of [[endpoints.bills, 'A item bill 0'], [endpoints.single, 'A item bill 0'], [`/bills/${manualId(0)}`, 'Manual 0']] as const) {
-    const bytes = await proxy!.receivedDuring(() => get(path));
-    assert.ok(bytes.includes(title), `${path} reads the bill through the proxy`);
-    assert.ok(!bytes.includes('PRIVATE_REQUEST_PAYLOAD'), `${path} fetched the creation request`);
-  }
-});
-
 test('read query counts stay fixed across 1, 10 and 100 item bills', async t => {
   console.log('Bill read measurements (endpoint | items | queries | median ms)');
   for (const row of measurements) console.log(`${row.endpoint.padEnd(8)} | ${String(row.size).padStart(3)} | ${String(row.queries).padStart(3)} | ${row.medianMs.toFixed(2)}`);
@@ -366,5 +357,14 @@ test('read query counts stay fixed across 1, 10 and 100 item bills', async t => 
       assert.deepEqual(counts, [counts[0], counts[0], counts[0]], `${endpoint}: query count must not grow with item bills`);
       assert.ok(counts[0]! > 0 && counts[0]! <= 15, `${endpoint}: bounded nonzero count`);
     });
+  }
+});
+
+test('bill reads leave the creation request in the database', async () => {
+  await fixture(1);
+  for (const [path, title] of [[endpoints.bills, 'A item bill 0'], [endpoints.single, 'A item bill 0'], [`/bills/${manualId(0)}`, 'Manual 0']] as const) {
+    const bytes = await proxy!.receivedDuring(() => get(path));
+    assert.ok(bytes.includes(title), `${path} reads the bill through the proxy`);
+    assert.ok(!bytes.includes('PRIVATE_REQUEST_PAYLOAD'), `${path} fetched the creation request`);
   }
 });
