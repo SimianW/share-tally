@@ -2,7 +2,6 @@
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { receiptEnvironment, receiptGroup, receiptPhoto, processingTitle } from './fixtures.mjs';
-import { serverRequire } from '../environment.mjs';
 
 export const scenarios = [
   { name: 'processing-recovery', environment: receiptEnvironment, run: processingRecovery },
@@ -16,12 +15,7 @@ async function processingRecovery(env) {
   const { group, groupRoute, newBillRoute, alice, stepButton, titledDraft } = await receiptGroup(env);
   const temporaryPhoto = await receiptPhoto(20, 30, "red");
   await alice.goto(`${newBillRoute}/${await titledDraft("Scanned receipt")}`);
-  const sharp = serverRequire("sharp");
-  const image = await sharp({
-    create: { width: 300, height: 500, channels: 3, background: "#f8f8f2" },
-  })
-    .png()
-    .toBuffer();
+  const image = await receiptPhoto(300, 500);
   await expect(
     alice.getByRole("button", { name: "Take a picture", exact: true }),
   ).toBeHidden();

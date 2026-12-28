@@ -137,7 +137,7 @@ const app = createApp({
     const wasHeld = holdModel;
     if (holdModel) await new Promise<void>(resolve => { releaseModel = resolve; process.send?.('model-held'); });
     if (wasHeld) process.send?.('model-released');
-    if (modelMode === 'error' || evidence.items.some(i => i.description === 'FAIL-NAMES')) throw new Error('Test name failure');
+    if (modelMode === 'error') throw new Error('Test name failure');
     if (modelMode === 'invalid') return { items: [{ id: crypto.randomUUID(), name: 'Wrong item', taxable: false }] };
     return { items: (modelMode === 'partial' ? evidence.items.slice(0, 1) : evidence.items).map((i, index) => ({ id: i.id, name: `Friendly item ${index + 1}`, taxable: index !== 0 })) };
   },

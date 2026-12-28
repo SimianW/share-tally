@@ -7,7 +7,6 @@ import {
   child,
   json,
   modelControl,
-  releaseHeldModel,
   scannedDraft,
 } from "./bill-fixture.js";
 
@@ -24,7 +23,7 @@ test('a model still running after 40 seconds falls back and its late answer cann
     assert.equal(finished.processingStatus, 'fallback');
     assert.equal(finished.revision, scanned.draft.revision + 1);
     assert.ok(finished.data.items.every((item: { taxable: boolean; taxNotChecked: boolean }) => item.taxable && item.taxNotChecked));
-    await releaseHeldModel();
+    await modelControl('release-model', 'model-released');
     await new Promise(resolve => setTimeout(resolve, 250));
     const after = (await json(await api(`/receipt-drafts/${id}`))).draft;
     assert.equal(after.revision, finished.revision);

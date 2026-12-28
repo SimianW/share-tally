@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { mkdtemp, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { listSources, moduleBoundaryViolations } from './check-module-boundaries.mjs';
@@ -65,16 +65,14 @@ test('prevents shared code from importing a feature', () => {
   ])), ['shared/ui/X.tsx:1: shared must not import features/bills']);
 });
 
-test('checks side-effect imports before the next import statement', () => {
-  assert.deepEqual(moduleBoundaryViolations(new Map([
-    ['shared/ui/X.tsx', "import '../../features/bills/bills.css';\nimport React from 'react';"],
-  ])), ['shared/ui/X.tsx:1: shared must not import features/bills']);
-});
-
-test('checks side-effect imports after ordinary statements', () => {
+test('checks side-effect imports across shared and feature boundaries', () => {
   assert.deepEqual(moduleBoundaryViolations(new Map([
     ['shared/ui/X.tsx', "export const x = 1;\nimport '../../features/bills/bills.css';\nimport React from 'react';"],
-  ])), ['shared/ui/X.tsx:2: shared must not import features/bills']);
+    ['features/groups/GroupFeature.tsx', "import '../receipts/drafts/styles.css';"],
+  ])), [
+    'shared/ui/X.tsx:2: shared must not import features/bills',
+    'features/groups/GroupFeature.tsx:1: features/groups imports features/receipts/drafts/styles, which is not a public entry point of features/receipts; compose it in app',
+  ]);
 });
 
 test('ignores comment markers inside strings when checking imports', () => {
@@ -129,14 +127,6 @@ test('ignores package imports', () => {
   ])), []);
 });
 
-test('checks side-effect imports', () => {
-  assert.deepEqual(moduleBoundaryViolations(new Map([
-    ['features/groups/GroupFeature.tsx', "import '../receipts/drafts/styles.css';"],
-  ])), [
-    'features/groups/GroupFeature.tsx:1: features/groups imports features/receipts/drafts/styles, which is not a public entry point of features/receipts; compose it in app',
-  ]);
-});
-
 test('checks unquoted CSS url imports', () => {
   assert.deepEqual(moduleBoundaryViolations(new Map([
     ['shared/styles.css', '@import url(../features/bills/bills.css);'],
@@ -159,12 +149,14 @@ test('checks JavaScript source files', () => {
   ])), ['shared/legacy.mjs:1: shared must not import features/bills']);
 });
 
-test('lists JavaScript source files for checking', async () => {
+test('lists JavaScript source files for checking', async t => {
   const directory = await mkdtemp(path.join(tmpdir(), 'module-boundaries-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
   await mkdir(path.join(directory, 'shared'));
   for (const name of ['a.js', 'b.mjs', 'c.jsx', 'd.ts', 'e.tsx', 'f.css', 'g.svg']) await writeFile(path.join(directory, 'shared', name), '');
   const names = (await listSources(directory)).map(file => path.basename(file)).sort();
   assert.deepEqual(names, ['a.js', 'b.mjs', 'c.jsx', 'd.ts', 'e.tsx', 'f.css']);
+  assert.deepEqual(await listSources(directory, new Set(['.css'])), [path.join(directory, 'shared', 'f.css')]);
 });
 
 test('ignores Vite query suffixes when matching public entries', () => {

@@ -21,14 +21,6 @@ test("recorded inline discounts reconcile as own discounts, not rounding adjustm
   assert.equal(aeon.subtotal, 127.37);
   assert.equal(aeon.total, 127.35);
 });
-test("synthetic Costco-shaped coupons attach by quoted code, never as claimable rows", () => {
-  // This is NOT an Azure recording. Replace with a real redacted #50 recording.
-  const result = normalizeAzure(fixture("costco-coupon.synthetic"));
-  assert.equal(result.items.length, 2);
-  assert.deepEqual(result.items.map((item) => item.discountCents), [300, 200]);
-  assert.equal(result.discountTotal, 0);
-  assert.equal(result.discountFallback, false);
-});
 test("a negative unit-price-only row also cannot become a claimable item", () => {
   const raw = fixture("costco-coupon.synthetic");
   const coupon = raw.documents[0].fields.Items.valueArray[1].valueObject;

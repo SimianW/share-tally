@@ -5,7 +5,7 @@
 export function selectScenarios(suites, args) {
   const all = Object.entries(suites).flatMap(([suite, scenarios]) => scenarios.map(scenario => ({ suite, ...scenario })));
   const names = args.filter(arg => arg !== '--all');
-  const unknown = names.filter(arg => !suites[arg] && !all.some(({ name }) => name === arg));
+  const unknown = names.filter(arg => !Object.hasOwn(suites, arg) && !all.some(({ name }) => name === arg));
   if (unknown.length) return { unknown, scenarios: [] };
   if (args.includes('--all')) return { unknown, scenarios: all };
   const named = all.filter(({ name }) => names.includes(name));

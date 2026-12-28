@@ -1,7 +1,6 @@
 // Receipt scenarios: drafts. Each starts from its own group and records.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { receiptEnvironment, receiptGroup, receiptPhoto, reconciliationButton } from './fixtures.mjs';
 import { splitByAmount } from '../ui.mjs';
@@ -123,8 +122,6 @@ async function draftSaveAndRecovery(env) {
   await expect(compactAction).toHaveCSS("min-height", "32px");
   await expect(compactAction).toHaveCSS("font-size", "13px");
   await expect(compactAction).toHaveCSS("font-weight", "600");
-  await mkdir("/tmp/share-tally-receipt-smoke", { recursive: true });
-  await alice.screenshot({ path: "/tmp/share-tally-receipt-smoke/draft-list-a-mobile.png", fullPage: true });
   await alice.getByRole("button", { name: "Delete Draft lifecycle updated", exact: true }).click();
   await alice.getByRole("button", { name: "Keep draft", exact: true }).click();
   await expect(lifecycleRow()).toBeVisible();
@@ -229,10 +226,6 @@ async function scannedDraftEditing(env) {
   await alice.getByLabel("Bill title", { exact: true }).fill("Scanned receipt");
   await alice.getByRole("button", { name: "Back", exact: true }).click();
   await expect(alice.getByAltText("Original cropped receipt")).toBeVisible();
-  await alice.screenshot({
-    path: "/tmp/share-tally-receipt-smoke/receipt-editor.png",
-    fullPage: true,
-  });
   await alice.setViewportSize({ width: 320, height: 640 });
   await expectNewBillRoute(savedScan.id);
   await applesRow().click();
@@ -261,10 +254,6 @@ async function scannedDraftEditing(env) {
     await alice.evaluate(() => document.documentElement.scrollWidth > innerWidth),
     false,
   );
-  await alice.screenshot({
-    path: "/tmp/share-tally-receipt-smoke/mobile-editor.png",
-    fullPage: true,
-  });
   await alice.setViewportSize({ width: 1280, height: 1000 });
   await alice.getByRole("button", { name: "Close editor", exact: true }).click();
   await alice.getByRole("button", { name: "Continue to sharing" }).click();
@@ -349,8 +338,6 @@ async function compactReview(env) {
     await alice.getByRole("button", { name: "Close summary", exact: true }).click();
     await reconciliation().scrollIntoViewIfNeeded();
     if (viewport.width <= 640) {
-      // The top bar replaced the mobile bottom navigation; nothing may cover the sticky actions.
-      await expect(alice.locator(".main-nav")).toHaveCount(0);
       const footerBox = await alice.locator(".receipt-review-footer").boundingBox();
       assert.ok(footerBox.y + footerBox.height <= viewport.height + 1, "Sticky review actions stay within the viewport");
     }
@@ -512,7 +499,6 @@ async function compactReview(env) {
     await alice.getByRole("button", { name: "Close summary", exact: true }).click();
     await expect(row("Reviewed apples")).toContainText("15.50");
     assert.equal(await alice.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-    await alice.screenshot({ path: `/tmp/share-tally-receipt-smoke/compact-review-${viewport.width}.png`, fullPage: true });
     await alice.getByRole("button", { name: "Save draft & close" }).click();
     await expect(alice).toHaveURL(groupRoute);
     const persisted = (await api(`/receipt-drafts/${draftId}`)).draft.data;

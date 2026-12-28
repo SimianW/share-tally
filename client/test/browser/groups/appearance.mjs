@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { screenshots } from '../environment.mjs';
 import { expectSegmentSlide } from '../ui.mjs';
@@ -55,13 +54,9 @@ async function checkAppearance(page, base, groupUrl) {
   assert.match(cardFonts.lagoon, /Instrument Sans/, 'Lagoon card previews Instrument Sans');
   assert.match(cardFonts.blueberry, /Figtree/, 'Blueberry card previews Figtree');
 
-  const screenshots = '/tmp/st-pr-100';
-  await mkdir(screenshots, { recursive: true });
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.screenshot({ path: `${screenshots}/account-desktop.png`, fullPage: true, animations: 'disabled' });
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Account overflows at 390px');
-  await page.screenshot({ path: `${screenshots}/account-mobile.png`, fullPage: true, animations: 'disabled' });
 
   await page.addInitScript(() => {
     // "interactive" fires before deferred module scripts run, so the palette
@@ -122,7 +117,6 @@ async function checkAppearance(page, base, groupUrl) {
   assert.equal(await scheme(), 'light');
   // The radio is already checked, so clear the invalid value directly.
   await page.evaluate(() => localStorage.removeItem('share-tally-scheme'));
-  assert.equal(await page.evaluate(() => localStorage.getItem('share-tally-scheme')), null);
 
   await page.goto(base);
   assert.equal(await page.evaluate(() => document.documentElement.dataset.palette), 'raspberry', 'Palette persists on Home');

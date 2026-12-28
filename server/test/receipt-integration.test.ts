@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { normalizeAzure } from "../src/receipts/providers/azure-receipt.js";
-import { extractionDefaults, extractedReceipt } from "../src/receipts/processing/receipt-extraction.js";
+import { mapAzureAnalysis, normalizeAzure } from "../src/receipts/providers/azure-receipt.js";
+import { extractionDefaults } from "../src/receipts/processing/receipt-extraction.js";
 import { priceDraft } from "../src/receipts/pricing/receipt-pricing.js";
 import { applyReceiptModelResult, receiptModelEvidence } from "../src/receipts/processing/receipt-processing.js";
 
@@ -21,31 +21,7 @@ function scannedFixture(name: string, subtotalOverride?: number, extraSharedDisc
     valueObject: { TotalPrice: { valueCurrency: { amount: -1, currencyCode: "CAD" } } },
   });
   const azure = normalizeAzure(analysis);
-  const scanned = extractedReceipt.parse({
-    merchant: azure.merchant,
-    evidence: azure.evidence,
-    rawAnalysis: analysis,
-    text: analysis.content,
-    currency: azure.currency,
-    total: azure.total,
-    subtotal: azure.subtotal,
-    items: azure.items.map((item) => ({
-      description: item.description,
-      evidence: item.evidence,
-      plainEnglish: null,
-      quantity: item.quantity === null ? null : String(item.quantity),
-      amount: item.totalPrice,
-      discount: item.discountCents / 100,
-      ...(item.discountCents ? { discountSource: "receipt" as const } : {}),
-      tax: null,
-      taxable: null,
-    })),
-    discountTotal: (azure.discountTotal + azure.items.reduce((sum, item) => sum + item.discountCents, 0)) / 100,
-    discountFallback: azure.discountFallback,
-    taxTotal: null,
-    otherCharges: null,
-    warnings: azure.warnings,
-  });
+  const scanned = mapAzureAnalysis(analysis);
   return { azure, scanned, defaults: extractionDefaults(scanned) };
 }
 

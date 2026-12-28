@@ -7,6 +7,8 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Pool, type PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { pauseAt } from './pause-at.js';
+import { waitForProcessMessage } from './wait-for-process-message.js';
 
 let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool;
@@ -43,19 +45,6 @@ async function startServer() {
   baseUrl = `http://127.0.0.1:${port}`;
 }
 
-function waitForProcessMessage(expected: string) {
-  return new Promise<void>((resolve, reject) => {
-    assert.ok(child);
-    const onMessage = (message: unknown) => {
-      if (message !== expected) return;
-      child!.off('message', onMessage);
-      resolve();
-    };
-    child.on('message', onMessage);
-    child.once('exit', code => { child?.off('message', onMessage); reject(new Error(`Server exited before ${expected}: ${code}`)); });
-  });
-}
-
 async function stopServer() {
   const running = child;
   child = undefined;
@@ -84,8 +73,6 @@ after(async () => {
 
 beforeEach(async () => {
   // 仅清空本测试创建的临时数据库。
-  //
-  // 三张表一起清空，避免外键引用阻止 TRUNCATE。
   // 不要把这条语句拿去开发或生产数据库手动执行。
   await pool.query(
     'TRUNCATE TABLE note_photos, item_claims, bill_items, receipt_evidence, receipt_photos, receipt_drafts, repayments, bill_shares, bills, group_members, groups, users',
@@ -95,7 +82,7 @@ beforeEach(async () => {
 
 // Controls the test server's Clerk account fields, as Clerk itself would hold them.
 async function clerk(message: unknown, reply: string) {
-  const replied = waitForProcessMessage(reply);
+  const replied = waitForProcessMessage(child!, reply);
   child!.send(message as string);
   await replied;
 }
@@ -256,40 +243,25 @@ test('a join waiting behind invitation regeneration cannot use the old token', a
   const group = await create();
   const old = await json(await api(`/groups/${group.id}/invitation`));
   const token = old.path.split('/').at(-1);
-  await pool.query(`CREATE FUNCTION pause_rotation() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN PERFORM pg_advisory_xact_lock(7143); RETURN NEW; END $$;
-    CREATE TRIGGER pause_rotation AFTER UPDATE OF invitation_token ON groups
-      FOR EACH ROW EXECUTE FUNCTION pause_rotation();`);
-  const blocker = await pool.connect();
+  const pause = await pauseAt(pool, 'groups', 'UPDATE OF invitation_token', 7143);
   let rotation: Promise<Response> | undefined;
   let joining: Promise<Response> | undefined;
-  async function waitForLock(event: string) {
-    const deadline = Date.now() + 5_000;
-    while (true) {
-      const result = await pool.query(`SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = $1`, [event]);
-      if (result.rowCount) return;
-      assert.ok(Date.now() < deadline, `Expected ${event} contention`);
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-  }
   try {
-    await blocker.query('SELECT pg_advisory_lock(7143)');
     rotation = api(`/groups/${group.id}/invitation`, 'alice-token', 'POST');
     void rotation.catch(() => {});
-    await waitForLock('advisory');
+    await pause.paused();
     joining = api('/groups/join', 'bob-token', 'POST', { token });
     void joining.catch(() => {});
-    await waitForLock('transactionid');
-    await blocker.query('SELECT pg_advisory_unlock(7143)');
+    await pause.queued(1, ['transactionid']);
+    await pause.release();
     const renewed = await json(await rotation);
     assert.notEqual(renewed.path, old.path);
     await json(await joining, 404);
     assert.deepEqual((await json(await api('/groups', 'bob-token'))).groups, []);
   } finally {
-    await blocker.query('SELECT pg_advisory_unlock_all()');
-    blocker.release();
+    await pause.release();
     await Promise.allSettled([rotation, joining]);
-    await pool.query('DROP TRIGGER pause_rotation ON groups; DROP FUNCTION pause_rotation()');
+    await pause.cleanup();
   }
 });
 
@@ -586,8 +558,8 @@ test('deleting a group while receipt interpretation is held discards late comple
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM receipt_evidence WHERE draft_id = $1', [id])).rows[0].n, 0);
     const tracking = once(child!, 'message'); child!.send('track-processing-settled');
     assert.equal((await tracking)[0], 'tracking-processing-settled');
-    const released = waitForProcessMessage('model-released');
-    const settled = waitForProcessMessage('receipt-processing-settled');
+    const released = waitForProcessMessage(child!, 'model-released');
+    const settled = waitForProcessMessage(child!, 'receipt-processing-settled');
     child!.send('release-model');
     await Promise.all([released, settled]);
     await json(await api(`/receipt-drafts/${id}`), 404);
@@ -604,25 +576,14 @@ test('deleting a group while receipt interpretation is held discards late comple
 test('bill and repayment creation waiting behind deletion cannot create records', async () => {
   const group = await create();
   await inviteMember(group.id);
-  await pool.query(`CREATE FUNCTION pause_group_delete() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN PERFORM pg_advisory_xact_lock(7643); RETURN NEW; END $$;
-    CREATE TRIGGER pause_group_delete AFTER UPDATE OF deleted_at ON groups
-      FOR EACH ROW EXECUTE FUNCTION pause_group_delete();`);
-  const blocker = await pool.connect();
+  const pause = await pauseAt(pool, 'groups', 'UPDATE OF deleted_at', 7643);
   let deletion: Promise<Response> | undefined;
   let bill: Promise<Response> | undefined;
   let repayment: Promise<Response> | undefined;
   try {
-    await blocker.query('SELECT pg_advisory_lock(7643)');
     deletion = api(`/groups/${group.id}`, 'alice-token', 'DELETE');
     void deletion.catch(() => {});
-    const deadline = Date.now() + 5_000;
-    while (true) {
-      const result = await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'advisory'");
-      if (result.rowCount) break;
-      assert.ok(Date.now() < deadline, 'Expected deletion to pause before committing');
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
+    await pause.paused();
     bill = api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
       requestId: crypto.randomUUID(), title: 'Late bill', purchaseDate: '2026-01-01',
       timeZone: 'America/Toronto', notes: '', totalCents: 100,
@@ -633,17 +594,17 @@ test('bill and repayment creation waiting behind deletion cannot create records'
     });
     void bill.catch(() => {});
     void repayment.catch(() => {});
-    await blocker.query('SELECT pg_advisory_unlock(7643)');
+    await pause.queued(2);
+    await pause.release();
     await json(await deletion);
     await json(await bill, 404);
     await json(await repayment, 404);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM bills WHERE group_id = $1', [group.id])).rows[0].n, 0);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM repayments WHERE group_id = $1', [group.id])).rows[0].n, 0);
   } finally {
-    await blocker.query('SELECT pg_advisory_unlock_all()');
-    blocker.release();
+    await pause.release();
     await Promise.allSettled([deletion, bill, repayment]);
-    await pool.query('DROP TRIGGER pause_group_delete ON groups; DROP FUNCTION pause_group_delete()');
+    await pause.cleanup();
   }
 });
 
@@ -854,7 +815,7 @@ test('a slow synchronization pass neither delays nor overwrites a member’s new
   await clerk('hold-profiles', 'holding-profiles');
   // The pass reads Bob's old fields from Clerk, then stalls before storing them.
   const pass = clerk('sync-profiles', 'profiles-synced');
-  await waitForProcessMessage('profiles-held');
+  await waitForProcessMessage(child!, 'profiles-held');
   await setProfile('user_test_bob', { username: 'builder' });
   assert.deepEqual(await json(await api('/me/profile', 'bob-token', 'POST')), { displayName: 'builder', changed: true });
   assert.deepEqual(await memberNames(group.id), ['Alice', 'builder']);
@@ -930,7 +891,7 @@ test('a first cached name keeps its Clerk version, so a lagging pass cannot repl
   await clerk('hold-profiles', 'holding-profiles');
   // The pass reads the first handle, then stalls before storing it.
   const pass = clerk('sync-profiles', 'profiles-synced');
-  await waitForProcessMessage('profiles-held');
+  await waitForProcessMessage(child!, 'profiles-held');
   await setProfile('user_test_member_3', { username: 'second-handle' });
   // Opening groups caches the newer name for the first time.
   const group = await create('member-3-token');

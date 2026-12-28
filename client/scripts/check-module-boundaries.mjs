@@ -67,13 +67,13 @@ function resolveImport(file, specifier) {
 
 const sourceExtensions = new Set(['.js', '.jsx', '.mjs', '.ts', '.tsx', '.css']);
 
-export async function listSources(directory) {
+export async function listSources(directory, extensions = sourceExtensions) {
   const entries = await readdir(directory, { withFileTypes: true });
   const files = [];
   for (const entry of entries) {
     const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await listSources(fullPath));
-    else if (sourceExtensions.has(path.extname(entry.name).toLowerCase())) files.push(fullPath);
+    if (entry.isDirectory()) files.push(...await listSources(fullPath, extensions));
+    else if (extensions.has(path.extname(entry.name).toLowerCase())) files.push(fullPath);
   }
   return files;
 }

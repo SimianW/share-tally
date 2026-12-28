@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { createAzureExtractor, normalizeAzure } from "../src/receipts/providers/azure-receipt.js";
+import { createAzureExtractor, mapAzureAnalysis } from "../src/receipts/providers/azure-receipt.js";
 import { RECEIPT_ITEM_CONFIDENCE_THRESHOLD } from "../src/receipts/receipt-needs-check.js";
 import {
   extractionDefaults,
@@ -164,26 +164,14 @@ test("recorded Azure shapes mark low description or total-price confidence, not 
   rows[1].valueObject.TotalPrice.confidence = RECEIPT_ITEM_CONFIDENCE_THRESHOLD - 0.01;
   rows[2].valueObject.Description.confidence = RECEIPT_ITEM_CONFIDENCE_THRESHOLD;
   delete rows[2].valueObject.TotalPrice.confidence;
-  const normalized = normalizeAzure(recordedResult);
-  const scanned = extractedFromNormalized(normalized);
+  const scanned = mapAzureAnalysis(recordedResult);
   assert.deepEqual(extractionDefaults(scanned).items.map((item) => item.needsCheck), [true, true, false]);
-  assert.equal(normalized.items[2].evidence.priceConfidence, undefined);
+  assert.equal(scanned.items[2]!.evidence!.priceConfidence, undefined);
 
   delete rows[2].valueObject.TotalPrice.valueCurrency;
-  const missingPrice = normalizeAzure(recordedResult);
-  assert.equal(extractionDefaults(extractedFromNormalized(missingPrice)).items[2]?.needsCheck, true);
+  const missingPrice = mapAzureAnalysis(recordedResult);
+  assert.equal(extractionDefaults(missingPrice).items[2]?.needsCheck, true);
 });
-
-function extractedFromNormalized(normalized: ReturnType<typeof normalizeAzure>): ExtractedReceipt {
-  return {
-    merchant: normalized.merchant, currency: normalized.currency, total: normalized.total,
-    pricesIncludeTax: false, discountTotal: null, taxTotal: null, otherCharges: null, warnings: [],
-    items: normalized.items.map((item) => ({
-      description: item.description, plainEnglish: null, quantity: "1", amount: item.totalPrice,
-      discount: null, tax: null, taxable: null, evidence: item.evidence,
-    })),
-  };
-}
 
 test("Azure discount total preserves both own and receipt-wide discounts through draft pricing", async () => {
   const raw = structuredClone(recorded("costco-coupon.synthetic"));

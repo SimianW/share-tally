@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { screenshots as screenshotDir } from '../environment.mjs';
+import { costcoFriends } from './fixtures.mjs';
 import { splitByAmount, splitMethod } from '../ui.mjs';
 
 export const scenarios = [
-  { name: 'amount-portion', run: ({ pageFor, base, api }) => checkAmountPortion(pageFor, base, api, (page, name) =>
+  { name: 'amount-portion', run: env => checkAmountPortion(env, (page, name) =>
     page.screenshot({ path: `${screenshotDir}/${name}-${page.viewportSize().width > 700 ? 'desktop' : 'mobile'}.png`, fullPage: true, animations: 'disabled' })) },
 ];
 
@@ -18,11 +19,9 @@ const pressedNames = page => choices(page).locator('[aria-pressed="true"]').eval
 const card = page => page.locator('.amount-portion .claim-portion');
 const totalPaid = page => page.getByLabel('Total paid (CAD)', { exact: true });
 
-async function checkAmountPortion(pageFor, base, api, screenshots) {
-  const { group } = await api('/groups', 'alice-token', 'POST', { name: 'Portion friends', icon: { type: 'unicode', value: '🍕' } });
-  const invitation = await api(`/groups/${group.id}/invitation`);
-  for (const token of ['bob-token', 'carol-token']) await api('/groups/join', token, 'POST', { token: invitation.path.split('/').at(-1) });
-  const ids = Object.fromEntries((await api(`/groups/${group.id}`)).group.members.map(member => [member.displayName, member.id]));
+async function checkAmountPortion(env, screenshots) {
+  const { pageFor, base, api } = env;
+  const { group, ids } = await costcoFriends(env, { name: 'Portion friends', icon: { type: 'unicode', value: '🍕' } });
   const amounts = async billId => Object.fromEntries((await api(`/bills/${billId}`)).bill.participants.map(p => [p.displayName, p.amountCents]));
 
   // Setup covers only the bill, not the initiator's share.
