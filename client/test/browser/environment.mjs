@@ -145,6 +145,13 @@ export async function startEnvironment({ backend = true, remoteHost = null, firs
       }, identity);
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
+      // Playwright stops intercepting when a page's last route goes, for example after `times: 1`.
+      // The app's next request can then hang, so a route that matches nothing keeps interception on.
+      const route = page.route.bind(page);
+      page.route = async (...args) => {
+        await route('**/keep-interception-on', () => {});
+        return route(...args);
+      };
       page.on('pageerror', error => errors.push(error.message));
       page.on('requestfailed', request => {
         if (request.failure()?.errorText !== 'net::ERR_NETWORK_CHANGED') return;
