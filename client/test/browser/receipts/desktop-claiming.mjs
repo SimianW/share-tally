@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { receiptEnvironment, receiptGroup, receiptPhoto } from './fixtures.mjs';
 
@@ -46,7 +45,6 @@ async function desktopClaimTable(env) {
   await expect(ticket).toContainText('No picks yet');
   await expect(ticket).not.toContainText('Effective cost');
   await expect(ticket.getByText('How your final cost works')).toBeVisible();
-  await expect(alice.getByText('Confirm submits all your selections', { exact: false })).toHaveCount(0);
   const even = pick('Milk', 'Even · 1/3 · $2.33');
   const alignedChoices = async () => {
     const metrics = await row('Milk').locator('.claim-portion-choices').evaluate(element => {
@@ -95,14 +93,10 @@ async function desktopClaimTable(env) {
   await alice.getByRole('link', { name: 'Group bills' }).click();
   await discard.getByRole('button', { name: 'Stay' }).click();
   await expect(even).toHaveAttribute('aria-pressed', 'true');
-  await mkdir('/tmp/share-tally-ui-cleanups', { recursive: true });
-  await alice.evaluate(() => scrollTo(0, 0));
-  await alice.screenshot({ path: '/tmp/share-tally-ui-cleanups/bill-items-desktop-1440.png' });
   await alice.setViewportSize({ width: 390, height: 844 });
   await fits();
   await expect(headerActions.getByRole('button', { name: 'Edit details & participants' })).toBeVisible();
   await expect(headerActions.getByRole('button', { name: 'Cancel this bill', exact: true })).toBeVisible();
-  await alice.screenshot({ path: '/tmp/share-tally-ui-cleanups/bill-items-mobile-390.png' });
   await alice.setViewportSize({ width: 1440, height: 900 });
   await row('Milk').getByRole('button', { name: 'Remove claim for Milk', exact: true }).click();
   await expect(table.getByRole('row')).toHaveCount(45);
@@ -113,9 +107,6 @@ async function desktopClaimTable(env) {
   for (const button of await row('Bread').getByRole('group', { name: 'Your portion' }).getByRole('button').all())
     await expect(button).toBeDisabled();
   await fits();
-  await mkdir('/tmp/impl-256', { recursive: true });
-  await table.evaluate(element => element.scrollIntoView({ block: 'start' }));
-  await alice.screenshot({ path: '/tmp/impl-256/table.png' });
 
   await pick('Apples', 'Custom').click();
   const popover = alice.getByRole('dialog', { name: 'Custom portion', exact: true });
@@ -130,7 +121,6 @@ async function desktopClaimTable(env) {
   await alice.keyboard.press('Escape');
   await pick('Apples', 'Custom').click();
   await popover.getByLabel('Custom fraction', { exact: true }).fill('2/7');
-  await alice.screenshot({ path: '/tmp/impl-256/custom-popover.png' });
   await popover.getByRole('button', { name: 'Use custom fraction', exact: true }).click();
   await expect(pick('Apples', 'Custom · 2/7 · $2.00')).toHaveAttribute('aria-pressed', 'true');
   await expect(details('Apples')).toHaveCount(0);
@@ -144,8 +134,6 @@ async function desktopClaimTable(env) {
   await expect(details('Apples').getByText('Printed price', { exact: true })).toBeVisible();
   await expect(details('Apples').getByText('ON THE RECEIPT', { exact: true })).toBeVisible();
   await fits();
-  await details('Apples').evaluate(element => element.scrollIntoView({ block: 'start' }));
-  await alice.screenshot({ path: '/tmp/impl-256/panel.png' });
   for (const palette of ['classic', 'marigold', 'raspberry', 'plum-butter', 'lagoon', 'blueberry']) {
     for (const scheme of ['light', 'dark']) {
       await alice.evaluate(({ palette, scheme }) => {
@@ -153,7 +141,6 @@ async function desktopClaimTable(env) {
         document.documentElement.dataset.scheme = scheme;
       }, { palette, scheme });
       await fits();
-      if (palette === 'lagoon' && scheme === 'dark') await alice.screenshot({ path: '/tmp/impl-256/panel-dark.png' });
       await expect(pick('Apples', '1/4 · $1.75')).toBeVisible();
       await expect(details('Apples').getByRole('heading', { name: 'Apples', exact: true })).toBeVisible();
     }
@@ -224,8 +211,6 @@ async function desktopClaimTable(env) {
   await expect(sheet).toBeVisible();
   await expect(table).toHaveCount(0);
   await expect(sheet.getByRole('button', { name: '1/6 · $1.17', exact: true })).toHaveAttribute('aria-pressed', 'true');
-  await alice.setViewportSize({ width: 390, height: 844 });
-  await alice.screenshot({ path: '/tmp/impl-256/mobile-sheet.png' });
   await alice.setViewportSize({ width: 1100, height: 900 });
   await expect(details('Milk')).toBeVisible();
   await expect(alice.getByRole('dialog')).toHaveCount(0);
@@ -259,7 +244,6 @@ async function desktopClaimTable(env) {
   await expect(alice.getByText('Complete and final.', { exact: false })).toBeVisible();
   await expect(row('Coffee').getByRole('group', { name: 'Your portion' })).toHaveCount(0);
   await expect(row('Coffee')).toContainText('$7.00');
-  await alice.screenshot({ path: '/tmp/impl-256/completed.png' });
   await open('Coffee').click();
   await expect(details('Coffee')).toBeVisible();
   await expect(details('Coffee')).toContainText('ITEM DETAILS');

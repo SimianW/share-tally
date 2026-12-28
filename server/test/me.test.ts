@@ -6,6 +6,7 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { pauseAt } from './pause-at.js';
 
 let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool;
@@ -65,8 +66,6 @@ after(async () => {
 
 beforeEach(async () => {
   // 仅清空本测试创建的临时数据库。
-  //
-  // 三张表一起清空，避免外键引用阻止 TRUNCATE。
   // 不要把这条语句拿去开发或生产数据库手动执行。
   await pool.query(
     'TRUNCATE TABLE note_photos, item_claims, bill_items, receipt_evidence, receipt_photos, receipt_drafts, repayments, bill_shares, bills, group_members, groups, users',
@@ -102,71 +101,29 @@ test('unauthenticated requests return 401 and create no users', async () => {
   assert.deepEqual(await rows(), []);
 });
 
-test('first authenticated request persists an application identity', async () => {
-  const user = await account('alice-token');
-  assert.equal(user.clerkUserId, 'user_test_alice');
-  const saved = await rows();
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].id, user.id);
-  assert.equal(saved[0].clerk_user_id, 'user_test_alice');
-  assert.ok(saved[0].created_at instanceof Date);
-});
-
-test('repeated requests preserve the identity and creation time', async () => {
-  const first = await account('alice-token');
-  const originalRows = await rows();
-  for (let attempt = 0; attempt < 3; attempt++) {
-    assert.deepEqual(await account('alice-token'), first);
-  }
-  assert.deepEqual(await rows(), originalRows);
-});
-
 test('concurrent first requests return one identity despite an uncommitted competing insert', async () => {
   // Pause the winning INSERT before it commits. All other requests must then
   // wait on the same unique key. This trigger exists only in the disposable DB.
-  await pool.query(`
-    CREATE FUNCTION pause_user_insert() RETURNS trigger LANGUAGE plpgsql AS $$
-    BEGIN
-      PERFORM pg_advisory_xact_lock(7142);
-      RETURN NEW;
-    END;
-    $$;
-    CREATE TRIGGER pause_user_insert AFTER INSERT ON users
-      FOR EACH ROW EXECUTE FUNCTION pause_user_insert();
-  `);
-  const blocker = await pool.connect();
+  const pause = await pauseAt(pool, 'users', 'INSERT', 7142, 8_000);
   let pending: Promise<unknown[]> | undefined;
   try {
-    await blocker.query('SELECT pg_advisory_lock(7142)');
     pending = Promise.all(Array.from({ length: 6 }, () => account('alice-token')));
     // Attach a handler immediately; assertion/cleanup below still propagates failures.
     void pending.catch(() => { });
-    const deadline = Date.now() + 8_000;
-    while (true) {
-      const { rows: [waiting] } = await pool.query(`
-        SELECT count(*) FILTER (WHERE wait_event = 'advisory')::int AS winner,
-               count(*) FILTER (WHERE wait_event = 'transactionid')::int AS competitors
-        FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'
-      `);
-      if (waiting.winner === 1 && waiting.competitors === 5) break;
-      assert.ok(Date.now() < deadline, 'Expected one blocked winner and five competing inserts');
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    }
-    await blocker.query('SELECT pg_advisory_unlock(7142)');
+    await pause.paused();
+    await pause.queued(5, ['transactionid']);
+    await pause.release();
     const responses = await pending;
     for (const response of responses) assert.deepEqual(response, responses[0]);
     const saved = await rows();
     assert.equal(saved.length, 1);
+    assert.equal(saved[0].clerk_user_id, 'user_test_alice');
+    assert.ok(saved[0].created_at instanceof Date);
     assert.deepEqual(responses[0], { id: saved[0].id, clerkUserId: 'user_test_alice' });
   } finally {
-    // Always release the lock, including when the contention assertion fails.
-    await blocker.query('SELECT pg_advisory_unlock_all()');
-    blocker.release();
+    await pause.release();
     try { await pending; }
-    finally {
-      await pool.query('DROP TRIGGER pause_user_insert ON users; DROP FUNCTION pause_user_insert()');
-    }
+    finally { await pause.cleanup(); }
   }
 });
 

@@ -1,4 +1,5 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { listSources } from './check-module-boundaries.mjs';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -10,17 +11,6 @@ const namedColors = new Set(`aliceblue antiquewhite aqua aquamarine azure beige 
 const colorProperties = /^(?:color|background(?:-(?:color|image))?|(?:-webkit-)?mask(?:-image)?|border(?:-(?:top|right|bottom|left|inline|block))?(?:-color)?|outline(?:-color)?|box-shadow|text-shadow|text-decoration-color|column-rule(?:-color)?|fill|stroke|stop-color|flood-color|lighting-color|caret-color|accent-color|(?:--[\w-]+))$/i;
 const colorSyntax = /#[\da-f]{3,8}\b|\b(?:rgba?|hsla?|oklch|oklab|lab|lch|hwb)\s*\(/i;
 const genericFonts = new Set(['serif', 'sans-serif', 'monospace', 'cursive', 'fantasy', 'system-ui', 'ui-serif', 'ui-sans-serif', 'ui-monospace', 'ui-rounded', 'emoji', 'math', 'fangsong', 'inherit', 'initial', 'unset', 'revert', 'revert-layer']);
-
-async function listSources(directory) {
-  const entries = await readdir(directory, { withFileTypes: true });
-  const files = [];
-  for (const entry of entries) {
-    const fullPath = path.join(directory, entry.name);
-    if (entry.isDirectory()) files.push(...await listSources(fullPath));
-    else if (sourceExtensions.has(path.extname(entry.name).toLowerCase())) files.push(fullPath);
-  }
-  return files;
-}
 
 function inspectCss(text, file, errors) {
   const declaration = /([\w-]+)\s*:\s*([^;{}]+)/g;
@@ -124,7 +114,7 @@ function inspectTypescript(text, file, errors) {
   }
 }
 const errors = [];
-for (const file of await listSources(srcDir)) {
+for (const file of await listSources(srcDir, sourceExtensions)) {
   if (allowedFile(file)) continue;
   const text = await readFile(file, 'utf8');
   const relative = path.relative(srcDir, file).split(path.sep).join('/');

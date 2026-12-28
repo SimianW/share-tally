@@ -182,9 +182,6 @@ async function billSharing(env) {
   await expect(homeRow(bob, 'Costco friends')).toContainText('All square Settled');
   await expect(homeRow(bob, 'Costco friends')).toContainText('1 to do');
   await bob.screenshot({ path: `${screenshots}/home-pending-mobile.png`, fullPage: true, animations: 'disabled' });
-  await bob.setViewportSize({ width: 1280, height: 900 });
-  await bob.screenshot({ path: `${screenshots}/home-pending-desktop.png`, fullPage: true, animations: 'disabled' });
-  await bob.setViewportSize({ width: 390, height: 844 });
   await homeRow(bob, 'Costco friends').click();
   const pendingOptions = await openGroupSwitcher(bob);
   const singularBadge = pendingOptions.getByRole('option', { name: /Costco friends.*1 pending action/ }).locator('.group-switcher-count');
@@ -192,9 +189,6 @@ async function billSharing(env) {
   await expect(singularBadge).not.toHaveAttribute('aria-label', /pending action/);
   assert.equal(await bob.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'Pending dropdown overflows at 390px');
   await bob.screenshot({ path: `${screenshots}/group-switcher-pending-mobile.png`, animations: 'disabled' });
-  await bob.setViewportSize({ width: 1280, height: 900 });
-  await bob.screenshot({ path: `${screenshots}/group-switcher-pending-desktop.png`, animations: 'disabled' });
-  await bob.setViewportSize({ width: 390, height: 844 });
   await bob.goto(base);
   await expect(bob.getByRole('heading', { level: 1 })).toHaveText('Hey Bob, 1 thing needs you');
   assert.equal(await bob.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -362,7 +356,11 @@ async function billCorrections(env) {
   await expect(billSummary(alice).getByText('Complete', { exact: true })).toBeVisible();
   await alice.screenshot({ path: `${screenshots}/bill-corrected-desktop.png`, fullPage: true });
   await expect(alice.getByRole('button', { name: 'Edit details & participants' })).toHaveCount(0);
-  await incompleteBill('Canceled groceries');
+  const canceled = await aliceBill(env, group.id, 'Canceled groceries', 10000,
+    [ids.Alice, ids.Bob], [['alice-token', 4000], ['bob-token', 5900]]);
+  await alice.goto(`${base}#/bills/${canceled.id}`);
+  await bobAgain.goto(alice.url());
+  await expect(billSummary(bobAgain)).toContainText('Needs correction');
   await alice.getByRole('button', { name: 'Edit details & participants' }).click();
   await expect(alice.getByRole('dialog').getByRole('checkbox', { name: 'You', exact: true })).toBeDisabled();
   await alice.getByRole('dialog').getByRole('checkbox', { name: 'Bob', exact: true }).uncheck();
@@ -394,15 +392,12 @@ async function billCorrections(env) {
 // Overage warnings, the unclaimed remainder, drafts kept through live changes, and rolling amounts.
 async function billLiveUpdates(env) {
   const { api, pageFor, base } = env;
-  const { group } = await costcoFriends(env);
-  const ledgerUrl = `${base}#/group-bills/${group.id}`;
+  const { group, ids: liveIds, billsUrl: ledgerUrl } = await costcoFriends(env);
   const liveApi = api;
   const alice = await pageFor('alice-token', { width: 1280, height: 900 });
   const carol = await pageFor('carol-token', { width: 390, height: 844 });
   // Live drafts remain mounted through progress updates and terminal changes.
-  const liveGroupId = ledgerUrl.split('/').pop();
-  const liveGroup = (await liveApi(`/groups/${liveGroupId}`, 'alice-token')).group;
-  const liveIds = Object.fromEntries(liveGroup.members.map(member => [member.displayName, member.id]));
+  const liveGroupId = group.id;
   // Even an overage within tolerance cannot make the initiator's cost negative.
   const { bill: negativeAdjustment } = await liveApi(`/groups/${liveGroupId}/bills`, 'alice-token', 'POST', {
     requestId: crypto.randomUUID(), title: 'Small overage', purchaseDate: '2026-01-01',

@@ -130,20 +130,25 @@ test('liveness keeps succeeding while PostgreSQL is down', async () => {
   }
 });
 
+async function waitForLogLine(offset: number, prefix: string) {
+  const deadline = Date.now() + 5_000;
+  while (true) {
+    const output = serverErrors.slice(offset);
+    if (output.endsWith('\n') && output.split('\n').some(line => line.startsWith(prefix))) return output;
+    assert.ok(Date.now() < deadline, `Missing log line for ${prefix}`);
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+}
+
 test('a failed pooled connection is logged without its connection details', async () => {
   // A signed-in read leaves an application connection idle in the pool.
   const me = await fetch(`${baseUrl}/api/me`, { headers: { authorization: 'Bearer alice-token' } });
   assert.equal(me.status, 200);
   const logged = serverErrors.length;
   setDatabase('refusing');
-  const deadline = Date.now() + 5_000;
-  while (!serverErrors.includes('Unexpected PostgreSQL error', logged)) {
-    assert.ok(Date.now() < deadline, 'the pool error was not logged');
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  await new Promise(resolve => setTimeout(resolve, 200));
+  const output = await waitForLogLine(logged, 'Unexpected PostgreSQL error');
   // One line naming the failure: no client, host, port, user, database or secret key.
-  assert.match(serverErrors.slice(logged), /^Unexpected PostgreSQL error \S+\n$/);
+  assert.match(output, /^Unexpected PostgreSQL error \S+\n$/);
 });
 
 test('a failed request is logged without its query or values', async () => {
@@ -151,9 +156,7 @@ test('a failed request is logged without its query or values', async () => {
   setDatabase('refusing');
   const me = await fetch(`${baseUrl}/api/me`, { headers: { authorization: 'Bearer alice-token' } });
   assert.equal(me.status, 500);
-  await new Promise(resolve => setTimeout(resolve, 200));
-  const output = serverErrors.slice(logged);
-  assert.ok(output.includes('Request failed'), 'the request failure was not logged');
+  const output = await waitForLogLine(logged, 'Request failed');
   // Only error names and codes: no SQL, bound values, host or port.
   for (const line of output.trimEnd().split('\n'))
     assert.match(line, /^(Request failed|Unexpected PostgreSQL error) \S+$/);

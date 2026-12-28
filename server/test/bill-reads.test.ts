@@ -226,10 +226,10 @@ const endpoints = {
 };
 type Endpoint = keyof typeof endpoints;
 type Measurement = { size: number; endpoint: Endpoint; queries: number; medianMs: number };
-const measurements: Measurement[] = [];
 
-for (const size of sizes) {
-  test(`${size} item bills preserve HTTP details, isolation and accounting; measure read costs`, async t => {
+test('read query counts stay fixed across 1, 10 and 100 item bills', async t => {
+  const measurements: Measurement[] = [];
+  for (const size of sizes) await t.test(`${size} item bills preserve HTTP details, isolation and accounting; measure read costs`, async t => {
     await fixture(size);
     assert.ok((await get('/groups')).queries! > 0, 'counter observes actual pg queries');
     await get('/groups', 'alice-token', false);
@@ -318,9 +318,7 @@ for (const size of sizes) {
       t.diagnostic(`${size} ${endpoint}: ${warm.queries} queries; median ${medianMs.toFixed(2)} ms (7 requests)`);
     }
   });
-}
 
-test('read query counts stay fixed across 1, 10 and 100 item bills', async t => {
   console.log('Bill read measurements (endpoint | items | queries | median ms)');
   for (const row of measurements) console.log(`${row.endpoint.padEnd(8)} | ${String(row.size).padStart(3)} | ${String(row.queries).padStart(3)} | ${row.medianMs.toFixed(2)}`);
   assert.equal(measurements.length, sizes.length * Object.keys(endpoints).length, 'all fixtures completed');

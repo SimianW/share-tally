@@ -9,13 +9,21 @@ type Profile = { username: string | null; firstName: string | null; lastName: st
 const token = () => localStorage.getItem('smoke-token');
 declare global {
   interface Window {
-    smokeTokenControl?: { calls: number; delayMs?: number; fail?: boolean; missing?: boolean; ordinaryToken?: string };
+    smokeTokenControl?: {
+      calls: number; delayMs?: number; fail?: boolean; missing?: boolean; ordinaryToken?: string;
+      hold?: boolean; release?: () => void; settledWhileHidden?: boolean;
+    };
   }
 }
 const getToken = async (options?: { skipCache?: boolean }) => {
   const control = window.smokeTokenControl;
   if (options?.skipCache && control) {
     control.calls++;
+    if (control.hold) {
+      control.hold = false;
+      await new Promise<void>(resolve => { control.release = resolve; });
+      control.settledWhileHidden = document.visibilityState === 'hidden';
+    }
     if (control.delayMs) await new Promise(resolve => setTimeout(resolve, control.delayMs));
     if (control.fail) throw new Error('Test Clerk temporarily unavailable');
     if (control.missing) return null;

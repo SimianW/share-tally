@@ -8,6 +8,7 @@ import { groupNet } from '../ui.mjs';
 export const scenarios = [{ name: 'shared-sse-renewal', run: sharedRenewal }];
 
 async function sharedRenewal(env) {
+  await env.waitForServer('stream-lifetime-set', { streamLifetimeMs: 12_000 });
   const { group } = await costcoFriends(env);
   const page = await env.pageFor('alice-token', { width: 1280, height: 900 });
   const streams = [];
@@ -18,6 +19,7 @@ async function sharedRenewal(env) {
   await page.getByRole('button', { name: 'Members & invites', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Bob');
   assert.equal(streams.length, 1, 'A late members view joins the existing subscription');
+  await env.waitForServer('stream-lifetime-set', { streamLifetimeMs: null });
   await expect.poll(() => streams.length, { timeout: 28_000 }).toBe(2);
   await expect(page.getByText('Live updates interrupted', { exact: false })).toHaveCount(0);
   const members = (await env.api(`/groups/${group.id}`, 'bob-token')).group.members;
@@ -49,7 +51,9 @@ async function observeStreams(page) {
       try {
         if (state.failures.includes(attempt)) { close(); return new Response(null, { status: 503 }); }
         const response = await original(url, options);
-        if (state.holds[attempt]) await new Promise(resolve => setTimeout(resolve, state.holds[attempt]));
+        const hold = state.holds[attempt];
+        if (typeof hold === 'number') await new Promise(resolve => setTimeout(resolve, hold));
+        else if (hold) await hold;
         if (!response.body) return response;
         let frames = '';
         const decoder = new TextDecoder();
@@ -97,13 +101,17 @@ async function createBill(env, group, ids, title) {
 
 async function candidateRecovery(env) {
   const { page, group, ids } = await setupRenewal(env);
-  await page.evaluate(() => { window.sseTest.failures = [2]; window.sseTest.holds[3] = 8000; });
+  await page.evaluate(() => {
+    window.sseTest.failures = [2];
+    window.sseTest.holds[3] = new Promise(resolve => { window.sseTest.releaseCandidate = resolve; });
+  });
   await expect.poll(() => page.evaluate(() => window.sseTest.attempts), { timeout: 5000 }).toBe(3);
   await expect(page.getByText('Live updates interrupted', { exact: false })).toHaveCount(0);
   await createBill(env, group, ids, 'While old stream is healthy');
   await expect(page.getByRole('region', { name: 'Open bills', exact: true })).toContainText('While old stream is healthy');
   await expect(page.getByText('Live updates interrupted', { exact: false }).first()).toBeVisible({ timeout: 7000 });
   assert.equal(await page.evaluate(() => window.sseTest.attempts), 3, 'Old expiry does not compete with the pending candidate');
+  await page.evaluate(() => window.sseTest.releaseCandidate());
   await expect(page.getByText('Live updates interrupted', { exact: false })).toHaveCount(0, { timeout: 7000 });
   assert.equal(await page.evaluate(() => window.sseTest.maxActive), 2);
 }
@@ -149,17 +157,17 @@ async function readFailureAndHandoff(env) {
 
 async function tokenDeadlineAndBackground(env) {
   const { page, group, ids } = await setupRenewal(env);
-  await page.evaluate(() => { window.smokeTokenControl.delayMs = 12_000; });
+  await page.evaluate(() => { window.smokeTokenControl.hold = true; });
   await expect.poll(() => page.evaluate(() => window.smokeTokenControl.calls), { timeout: 5000 }).toBe(2);
   await expect(page.getByText('Live updates interrupted', { exact: false }).first()).toBeVisible({ timeout: 7000 });
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
-    window.smokeTokenControl.delayMs = 0;
   });
   const count = await page.evaluate(() => window.sseTest.attempts);
   await createBill(env, group, ids, 'While suspended');
-  await page.waitForTimeout(8000); // SDK completion arrives while hidden and must not subscribe.
+  await page.evaluate(() => window.smokeTokenControl.release());
+  await expect.poll(() => page.evaluate(() => window.smokeTokenControl.settledWhileHidden)).toBe(true);
   assert.equal(await page.evaluate(() => window.sseTest.attempts), count);
   assert.equal(await page.evaluate(() => window.sseTest.active), 0);
   await page.evaluate(() => {

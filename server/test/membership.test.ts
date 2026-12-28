@@ -6,6 +6,8 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Pool, type PoolClient } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
+import { pauseAt } from './pause-at.js';
+import { waitForProcessMessage } from './wait-for-process-message.js';
 
 let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool;
@@ -42,19 +44,6 @@ async function startServer() {
   baseUrl = `http://127.0.0.1:${port}`;
 }
 
-function waitForProcessMessage(expected: string) {
-  return new Promise<void>((resolve, reject) => {
-    assert.ok(child);
-    const onMessage = (message: unknown) => {
-      if (message !== expected) return;
-      child!.off('message', onMessage);
-      resolve();
-    };
-    child.on('message', onMessage);
-    child.once('exit', code => { child?.off('message', onMessage); reject(new Error(`Server exited before ${expected}: ${code}`)); });
-  });
-}
-
 async function stopServer() {
   const running = child;
   child = undefined;
@@ -83,8 +72,6 @@ after(async () => {
 
 beforeEach(async () => {
   // 仅清空本测试创建的临时数据库。
-  //
-  // 三张表一起清空，避免外键引用阻止 TRUNCATE。
   // 不要把这条语句拿去开发或生产数据库手动执行。
   await pool.query(
     'TRUNCATE TABLE note_photos, item_claims, bill_items, receipt_evidence, receipt_photos, receipt_drafts, repayments, bill_shares, bills, group_members, groups, users',
@@ -93,7 +80,7 @@ beforeEach(async () => {
 })
 
 async function clerk(message: unknown, reply: string) {
-  const replied = waitForProcessMessage(reply);
+  const replied = waitForProcessMessage(child!, reply);
   child!.send(message as string);
   await replied;
 }
@@ -287,7 +274,7 @@ test('pending repayments block their sender and recipient until the recipient de
   assert.deepEqual(reasons, [{ code: 'pending_repayments', repayments: [record(toAlice), record(toBob)] }]);
   // Rejected records have no balance effect and no longer block.
   await json(await api(`/repayments/${toAlice.id}/decision`, 'alice-token', 'POST', { decision: 'rejected' }));
-  // A confirmed record keeps its balance effect: Bob is now owed 200 by Carol's payment.
+  // A confirmed record keeps its balance effect: Bob now owes 200 after Carol's payment.
   await json(await api(`/repayments/${toBob.id}/decision`, 'bob-token', 'POST', { decision: 'confirmed' }));
   assert.deepEqual((await json(await leave(group.id, 'bob-token'), 409)).reasons, [{ code: 'nonzero_balance', netCents: -200 }]);
   await repay(group.id, group.bob, group.carol, 200, 'confirmed');
@@ -454,43 +441,13 @@ test('departure keeps shared history readable by remaining members, purges only 
   assert.equal((await detail(group.id, 'bob-token')).isOwner, false);
 });
 
-// Holds the first request whose transaction reaches this table write, while it
-// keeps every lock it has taken, until released. Nothing relies on sleeping.
-async function pauseAt(table: string, event: 'INSERT' | 'DELETE' | 'UPDATE', key: number) {
-  await pool.query(`CREATE FUNCTION pause_${key}() RETURNS trigger LANGUAGE plpgsql AS $$
-      BEGIN PERFORM pg_advisory_xact_lock(${key}); RETURN NULL; END $$;
-    CREATE TRIGGER pause_${key} AFTER ${event} ON ${table} FOR EACH ROW EXECUTE FUNCTION pause_${key}();`);
-  const blocker = await pool.connect();
-  await blocker.query(`SELECT pg_advisory_lock(${key})`);
-  const waiting = (events: string[]) => pool.query<{ n: number }>(
-    'SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event = ANY($1)', [events]);
-  const until = async (events: string[], n: number) => {
-    const deadline = Date.now() + 5_000;
-    while ((await waiting(events)).rows[0]!.n < n) {
-      assert.ok(Date.now() < deadline, `Expected ${n} request(s) waiting on ${events.join(' or ')}`);
-      await new Promise(resolve => setTimeout(resolve, 20));
-    }
-  };
-  return {
-    // The paused request holds the group row; later requests queue behind it.
-    paused: () => until(['advisory'], 1),
-    // The first waiter on the row waits for the holder's transaction, the rest for the row.
-    queued: (n = 1) => until(['transactionid', 'tuple'], n),
-    release: () => blocker.query(`SELECT pg_advisory_unlock(${key})`),
-    async cleanup() {
-      try { await blocker.query('SELECT pg_advisory_unlock_all()'); } finally { blocker.release(); }
-      await pool.query(`DROP TRIGGER pause_${key} ON ${table}; DROP FUNCTION pause_${key}()`);
-    },
-  };
-}
-
 test('writes that need the departed member wait behind the departure and then fail without side effects', async () => {
   const group = await members('bob-token', 'carol-token');
   const draftId = crypto.randomUUID();
   const draftData = { mode: 'manual', title: 'Bob’s draft', purchaseDate: '2026-01-01', timeZone: 'America/Toronto', notes: '',
     totalCents: 100, participantIds: [group.bob, group.alice], items: [] };
   const saved = (await json(await api(`/groups/${group.id}/receipt-drafts/${draftId}`, 'bob-token', 'PUT', { revision: 0, data: draftData }))).draft;
-  const pause = await pauseAt('group_members', 'DELETE', 9101);
+  const pause = await pauseAt(pool, 'group_members', 'DELETE', 9101);
   const requests: Promise<Response>[] = [];
   try {
     const departure = leave(group.id, 'bob-token');
@@ -537,7 +494,7 @@ test('a bill, initiation or repayment decision committing first makes a waiting 
       'nonzero_balance'],
   ];
   for (const [index, [table, event, write, reason]] of firstWrites.entries()) {
-    const pause = await pauseAt(table, event, 9110 + index);
+    const pause = await pauseAt(pool, table, event, 9110 + index);
     const requests: Promise<Response>[] = [];
     try {
       const first = write();
@@ -548,9 +505,16 @@ test('a bill, initiation or repayment decision committing first makes a waiting 
       requests.push(departure, removal);
       await pause.queued(2);
       await pause.release();
-      assert.ok((await first).ok);
-      assert.ok((await json(await departure, 409)).reasons.some((r: { code: string }) => r.code === reason));
-      assert.ok((await json(await removal, 409)).reasons.some((r: { code: string }) => r.code === reason));
+      const response = await first;
+      assert.ok(response.ok);
+      const billId = reason === 'incomplete_bills' ? (await response.json()).bill.id : undefined;
+      for (const attempt of [departure, removal]) {
+        const { reasons } = await json(await attempt, 409);
+        const blocker = reasons.find((r: { code: string }) => r.code === reason);
+        assert.ok(blocker, `Expected ${reason}`);
+        if (reason === 'incomplete_bills')
+          assert.ok(blocker.bills.some((bill: { id: string }) => bill.id === billId), `Missing bill ${billId}`);
+      }
     } finally {
       await pause.release();
       await Promise.allSettled(requests);
@@ -562,7 +526,7 @@ test('a bill, initiation or repayment decision committing first makes a waiting 
 
 test('competing transfers and departures commit in one order and leave exactly one current owner', async () => {
   const group = await members('bob-token', 'carol-token');
-  const pause = await pauseAt('group_members', 'DELETE', 9103);
+  const pause = await pauseAt(pool, 'group_members', 'DELETE', 9103);
   const requests: Promise<Response>[] = [];
   try {
     const toBob = leave(group.id, 'alice-token', { successorId: group.bob });
@@ -596,7 +560,7 @@ test('a departure frees capacity for a join waiting behind it, and a deletion fi
   const group = await members('bob-token');
   for (let i = 1; i <= 14; i++) await json(await api('/groups/join', `member-${i}-token`, 'POST', { token: group.invitation }));
   await json(await api('/groups/join', 'member-15-token', 'POST', { token: group.invitation }), 409);
-  const pause = await pauseAt('group_members', 'DELETE', 9104);
+  const pause = await pauseAt(pool, 'group_members', 'DELETE', 9104);
   const requests: Promise<Response>[] = [];
   try {
     const departure = leave(group.id, 'bob-token');
@@ -614,7 +578,7 @@ test('a departure frees capacity for a join waiting behind it, and a deletion fi
     await pause.cleanup();
   }
   const cleared = await members('bob-token');
-  const deletion = await pauseAt('groups', 'UPDATE', 9105);
+  const deletion = await pauseAt(pool, 'groups', 'UPDATE', 9105);
   const raced: Promise<Response>[] = [];
   try {
     const deleted = api(`/groups/${cleared.id}`, 'alice-token', 'DELETE');
@@ -695,8 +659,8 @@ test('departing while receipt interpretation is held discards its late completio
       assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table} = $1`, [id])).rows[0].n, 0);
     const tracking = once(child!, 'message'); child!.send('track-processing-settled');
     assert.equal((await tracking)[0], 'tracking-processing-settled');
-    const released = waitForProcessMessage('model-released');
-    const settled = waitForProcessMessage('receipt-processing-settled');
+    const released = waitForProcessMessage(child!, 'model-released');
+    const settled = waitForProcessMessage(child!, 'receipt-processing-settled');
     child!.send('release-model');
     await Promise.all([released, settled]);
     assert.equal((await pool.query('SELECT count(*)::int AS n FROM receipt_drafts WHERE id = $1', [id])).rows[0].n, 0);
