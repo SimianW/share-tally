@@ -104,7 +104,8 @@ async function savedItemBill(env, group, memberIds) {
   return (await env.api(`/receipt-drafts/${id}/initialize`, 'alice-token', 'POST', { revision: draft.revision })).bill;
 }
 
-async function exportBillFile(env) {
+// Import exports its own file and can run at the same time as the export scenario.
+async function exportBillFile(env, directory = '/tmp/bill-file-impl') {
   const { group, memberIds } = await receiptGroup(env);
   const bill = await savedItemBill(env, group, memberIds);
   // A participant who did not pay can export too.
@@ -112,10 +113,10 @@ async function exportBillFile(env) {
   await bob.goto(`${env.base}#/bills/${bill.id}`);
   await expect(bob.getByRole('button', { name: 'Export bill file', exact: true })).toBeVisible({ timeout: 3000 });
   const [file] = await Promise.all([bob.waitForEvent('download'), bob.getByRole('button', { name: 'Export bill file', exact: true }).click()]);
-  await mkdir('/tmp/bill-file-impl', { recursive: true });
-  await file.saveAs('/tmp/bill-file-impl/export.sharetally.json');
+  await mkdir(directory, { recursive: true });
+  await file.saveAs(`${directory}/export.sharetally.json`);
   assert.equal(file.suggestedFilename(), 'weekly-groceries-2026-09-01.sharetally.json');
-  assert.deepEqual(JSON.parse(await readFile('/tmp/bill-file-impl/export.sharetally.json', 'utf8')), {
+  assert.deepEqual(JSON.parse(await readFile(`${directory}/export.sharetally.json`, 'utf8')), {
     format: 'sharetally.bill', version: 1, mode: 'items', title: 'Weekly groceries', notes: 'Bring bags', totalCents: 3200,
     receipt: { subtotalCents: 3000, taxCents: 100, discountCents: 0, extraCents: 0, pricesIncludeTax: false },
     items: [
@@ -123,13 +124,13 @@ async function exportBillFile(env) {
       { name: 'Milk', quantity: '1', amountCents: 2000, discountCents: 0, taxable: false },
     ],
   });
-  await mkdir('/tmp/bill-file-impl', { recursive: true });
-  await bob.screenshot({ path: '/tmp/bill-file-impl/bill-export-1440.png', fullPage: true, animations: 'disabled' });
+  await bob.screenshot({ path: `${directory}/bill-export-1440.png`, fullPage: true, animations: 'disabled' });
   return bob;
 }
 
 async function importBillFile(env) {
-  const bob = await exportBillFile(env);
+  const directory = '/tmp/bill-file-impl/import';
+  const bob = await exportBillFile(env, directory);
   const { group } = await env.api('/groups', 'bob-token', 'POST', { name: 'Other friends', icon: { type: 'unicode', value: '🍽️' } });
   const invitation = await env.api(`/groups/${group.id}/invitation`, 'bob-token');
   await env.api('/groups/join', 'carol-token', 'POST', { token: invitation.path.split('/').at(-1) });
@@ -149,7 +150,7 @@ async function importBillFile(env) {
   await importLink.click();
   const chooser = await chooserPromise;
   assert.equal(await chooser.element().getAttribute('accept'), '.json,application/json');
-  await chooser.setFiles('/tmp/bill-file-impl/export.sharetally.json');
+  await chooser.setFiles(`${directory}/export.sharetally.json`);
   await expect(bob.getByRole('heading', { name: 'Who’s sharing this bill?' })).toBeVisible();
   await expect(bob.getByLabel('Bill title', { exact: true })).toHaveValue('Weekly groceries');
   await expect(bob.getByLabel('Total paid (CAD)', { exact: true })).toHaveValue('32.00');
