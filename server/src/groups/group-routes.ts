@@ -1,4 +1,5 @@
-import type { AvatarReader, AvatarImages } from "../identity/avatars.js";
+import type { AvatarImages } from "../identity/avatar-cache.js";
+import type { AvatarReader } from "../identity/avatars.js";
 import { Router } from 'express';
 import { getGroupUser } from '../identity/users.js';
 import { deleteGroup } from '../workflows/delete-group.js';
