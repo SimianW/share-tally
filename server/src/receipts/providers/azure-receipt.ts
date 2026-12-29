@@ -2,7 +2,7 @@
 // https://learn.microsoft.com/azure/ai-services/document-intelligence/prebuilt/receipt
 import { BillError } from "../../shared/bill-error.js";
 import { attachReceiptDiscounts } from "../processing/receipt-discounts.js";
-import { extractedReceipt, type ReceiptExtractor, } from "../processing/receipt-extraction.js";
+import { extractedReceipt, MAX_RECEIPT_AMOUNT, type ReceiptExtractor, } from "../processing/receipt-extraction.js";
 import { setTimeout as delay } from "node:timers/promises";
 import { performance } from "node:perf_hooks";
 type Field = {
@@ -52,7 +52,9 @@ export function normalizeAzure(result: AnalyzeResult) {
   const f = documents[0]!.fields ?? {};
   const rows = f.Items?.valueArray ?? [];
   const itemRows = azureItemRowIndices(result).map((index) => rows[index]!);
-  const cents = (value: number | null) => value === null ? null : Math.round(value * 100);
+  // Discounts attach as if Azure had not returned an amount beyond the limit.
+  const cents = (value: number | null) =>
+    value === null || Math.abs(value) > MAX_RECEIPT_AMOUNT ? null : Math.round(value * 100);
   const discountResult = attachReceiptDiscounts(
     itemRows.map((row) => ({
       amountCents: cents(amount(row.valueObject?.TotalPrice)),
@@ -137,6 +139,7 @@ export function normalizeAzure(result: AnalyzeResult) {
     taxes,
     discountTotal: discountResult.receiptDiscountCents,
     discountFallback: discountResult.fallback,
+    discountOverLimit: rows.some((row) => (lineAmount(row) ?? 0) < -MAX_RECEIPT_AMOUNT),
     roundingAdjustment: null,
     warnings: [
       ...(discountResult.fallback ? ["Discount attachment did not reconcile to the printed subtotal. Review item discounts and the remaining gap; it was not absorbed as a discount."] : []),
@@ -237,19 +240,35 @@ async function azureReceipt(
 export function mapAzureAnalysis(result: AnalyzeResult) {
   const data = normalizeAzure(result);
   const content = result.content;
+  // An amount outside the accepted range is most likely a misread. Leave it empty
+  // and name it for checking, so it cannot fail the whole scan.
+  const leftEmpty = new Set<string>(data.discountOverLimit ? ["a discount"] : []);
+  const accepted = (value: number | null, name: string) => {
+    if (value === null || (value >= 0 && value <= MAX_RECEIPT_AMOUNT)) return value;
+    leftEmpty.add(name);
+    return null;
+  };
+  const items = data.items.map((item) => ({ ...item, totalPrice: accepted(item.totalPrice, "an item price") }));
+  const subtotal = accepted(data.subtotal, "the subtotal");
+  const taxTotal = accepted(
+    data.taxes.length ? data.taxes.reduce((sum, tax) => sum + tax.amount, 0) : null, "the tax");
+  const total = accepted(data.total, "the total");
+  // extractionDefaults subtracts own discounts from this overall total.
+  const discountTotal = accepted(
+    (data.discountTotal + data.items.reduce((sum, item) => sum + item.discountCents, 0)) / 100, "a discount");
   return extractedReceipt.parse({
     merchant: data.merchant,
     evidence: data.evidence,
     rawAnalysis: result as Record<string, unknown>,
     text: content?.slice(0, 100000),
     currency: data.currency,
-    total: data.total,
-    subtotal: data.subtotal,
+    total,
+    subtotal,
     pricesIncludeTax:
       /(?:prices?\s+(?:include|inclusive\s+of)\s+(?:tax|gst|hst|vat)|(?:tax|gst|hst|vat)\s+included)/i.test(
         content ?? "",
       ),
-    items: data.items.map((item) => ({
+    items: items.map((item) => ({
       description: item.description,
       evidence: item.evidence,
       plainEnglish: null,
@@ -260,14 +279,16 @@ export function mapAzureAnalysis(result: AnalyzeResult) {
       tax: null,
       taxable: null,
     })),
-    taxTotal: data.taxes.length
-      ? data.taxes.reduce((sum, tax) => sum + tax.amount, 0)
-      : null,
-    // extractionDefaults subtracts own discounts from this overall total.
-    discountTotal: (data.discountTotal + data.items.reduce((sum, item) => sum + item.discountCents, 0)) / 100,
+    taxTotal,
+    discountTotal,
     discountFallback: data.discountFallback,
     otherCharges: null,
-    warnings: data.warnings,
+    warnings: [
+      ...(leftEmpty.size
+        ? [`Some amounts were unreadable or above the CAD 10,000 limit, so they were left empty: ${[...leftEmpty].join(", ")}. Check the receipt and enter them.`]
+        : []),
+      ...data.warnings,
+    ],
   });
 }
 

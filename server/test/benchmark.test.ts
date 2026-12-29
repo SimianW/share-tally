@@ -215,6 +215,36 @@ test("default CLI compares the actual built-in candidate across all synthetic20 
   } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
+test("non-CAD CORD receipts are reported on their own and cannot hold up or fail the release gate", async () => {
+  const { directory } = await testDataset();
+  try {
+    const source = resolve(directory, "receipts", "synthetic");
+    const cord = resolve(directory, "receipts", "cord");
+    await mkdir(cord);
+    const [entry] = JSON.parse(await readFile(resolve(source, "manifest.json"), "utf8"));
+    const label = JSON.parse(await readFile(resolve(source, entry.groundTruth), "utf8"));
+    const add = async (currency: string) => {
+      const id = `cord-${currency}`;
+      await writeFile(resolve(cord, `${id}.png`), await readFile(resolve(source, entry.image)));
+      await json(resolve(cord, `${id}.json`), { ...label, id, currency });
+      return { ...entry, id, image: `${id}.png`, groundTruth: `${id}.json` };
+    };
+    // Neither has a recording: only the CAD one is missing coverage for the gate.
+    const rupiah = await add("IDR");
+    await json(resolve(cord, "manifest.json"), [rupiah]);
+    const outside = await runBenchmark({ root: directory });
+    assert.equal(outside.gate.status, "pass");
+    assert.deepEqual(outside.gate.reasons, []);
+    assert.equal(outside.coverage.completePairs, 60);
+    assert.equal(outside.public.receipts.length, 60);
+    assert.deepEqual(outside.outsideGate.receipts.map((row) => `${row.id}/${row.config}`), Object.keys(AZURE_CONFIGS).map((name) => `cord-IDR/${name}`));
+    await json(resolve(cord, "manifest.json"), [rupiah, await add("CAD")]);
+    const inside = await runBenchmark({ root: directory });
+    assert.equal(inside.gate.status, "incomplete");
+    assert.equal(inside.outsideGate.receipts.length, 3);
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test("default one-command diagnostic reports useful legacy11 and the committed24 x3 recording coverage", async () => {
   const report = await runBenchmark({ root });
   const { missingAzure, recordedAzure, invalidAzure } = report.coverage;
@@ -234,10 +264,15 @@ test("default one-command diagnostic reports useful legacy11 and the committed24
   assert.equal(report.legacy.receipts.filter((r) => r.errors.length).length, 0);
   // Committed recordings must be well-formed (never exit 2). Whether they pass or regress is the
   // release gate's verdict for #47, not a unit-test failure, so the CLI must report it faithfully.
-  assert.equal(report.public.receipts.filter((r) => r.errors.length).length, 0);
+  assert.equal([...report.public.receipts, ...report.outsideGate.receipts].filter((r) => r.errors.length).length, 0);
+  // Every CORD amount is above the CAD limit, yet the current pipeline still reads the receipt.
+  assert.equal(report.outsideGate.receipts.length, 9);
+  assert.ok(report.outsideGate.receipts.every((r) => r.id.startsWith("cord-") && r.azure === "recorded" && r.candidate.score.correct > 0));
+  assert.equal(report.public.receipts.some((r) => r.id.startsWith("cord-")), false);
   const process = cli(["--allow-incomplete"]);
   assert.equal(process.status, report.gate.status === "regression" ? 1 : 0, process.stderr);
   assert.match(process.stdout, new RegExp(`Gate: ${report.gate.status.toUpperCase()}`));
   assert.match(process.stdout, new RegExp(`Missing public Azure recordings \\(${missingAzure.length}\\)`));
   assert.match(process.stdout, /sroie-001/);
+  assert.match(process.stdout, /Non-CAD CORD receipts \(outside the release gate\)/);
 });

@@ -201,7 +201,7 @@ test("JSON null recordings are malformed, not absent, even with allow-incomplete
         { cwd: resolve(root, ".."), encoding: "utf8", maxBuffer: 20 * 1024 * 1024 });
       assert.equal(cli.status, 2, `${filename} must not be accepted as missing coverage`);
       const report = JSON.parse(cli.stdout);
-      assert.ok(report.public.receipts.some((row: { errors: string[] }) => row.errors.some((error) => error.includes("JSON null"))));
+      assert.ok([...report.public.receipts, ...report.outsideGate.receipts].some((row: { errors: string[] }) => row.errors.some((error) => error.includes("JSON null"))));
       await assert.rejects(recordBenchmark({ root, recordings, receipt: entry.id, config: "default", confirmPaidRequests: true,
         env, request: mockRequest(calls), wait }), /JSON null/);
       assert.equal(calls.length, before, "malformed existing files must fail without making paid replacement calls");
@@ -286,12 +286,12 @@ test("a frozen #48 scan failure is recorded as a no-call baseline outcome and re
   } finally { await cleanup(); }
 });
 
-test("when both production versions fail to scan (amount over the cap), neither calls the model and both replay as empty", async () => {
+test("when both production versions fail to scan (too many items), neither calls the model and both replay as empty", async () => {
   const { entry, recordings, cleanup } = await fixture();
-  // Both #48 and current production cap amounts at 10,000, so e.g. an IDR receipt returns a 502.
+  // Both #48 and current production accept at most 200 items, so a longer receipt returns a 502.
   const large = structuredClone(analysis);
-  large.documents[0]!.fields.Items.valueArray[0]!.valueObject.TotalPrice = { valueCurrency: { amount: 45000 } };
-  large.documents[0]!.fields.Total = { valueCurrency: { amount: 45000 } };
+  const items = large.documents[0]!.fields.Items;
+  items.valueArray = Array.from({ length: 201 }, () => structuredClone(items.valueArray[0]!));
   const calls: string[] = [];
   const request: typeof fetch = async (url) => {
     calls.push(String(url));

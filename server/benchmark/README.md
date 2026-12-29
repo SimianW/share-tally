@@ -25,7 +25,11 @@ Without `--candidate`, the command compares the frozen #48 baseline against the 
 
 Exit codes are **0** for pass, **1** for any detected regression, and **2** for incomplete coverage, malformed inputs or invalid usage. `--allow-incomplete` allows exit 0 only for a non-regressing, well-formed diagnostic run; it does not turn the report's INCOMPLETE status into PASS and never suppresses a regression or malformed input.
 
-Reports separate public release cases from legacy diagnostics and show per-field and per-receipt scores, taxability independently, and unprinted, unsupported and missing-recording coverage. The gate requires **at least 20** licensed, redacted receipts, with all three Azure configurations and complete baseline and candidate model replay for **every included receipt**, plus no regression in comparable field or receipt results. Completed owner receipts added as a normal source directory count too. Improvements elsewhere must not cancel an individual receipt/field loss. `runner.ts` exports `runBenchmark` and `readableReport`; `cli.ts` is the command wrapper.
+Reports separate public release cases from legacy diagnostics and show per-field and per-receipt scores, taxability independently, and unprinted, unsupported and missing-recording coverage. The gate requires **at least 20** licensed, redacted receipts, with all three Azure configurations and complete baseline and candidate model replay for **every included receipt**, plus no regression in comparable field or receipt results. Completed owner receipts added as a normal source directory count too. Improvements elsewhere must not cancel an individual receipt/field loss.
+
+**Non-CAD CORD receipts do not count toward the release gate** (#114). The app supports CAD only, and their rupiah amounts are above its CAD 10,000 limit, so production leaves those amounts empty. They are still scored, and the report lists them in their own section (`outsideGate` in JSON). They are left out of the public scores, the 20-receipt minimum, the replay requirement and the regression check. The current pipeline has no model recording for them, so its side is Azure-only.
+
+`runner.ts` exports `runBenchmark` and `readableReport`; `cli.ts` is the command wrapper.
 
 The committed-data run is expected to report **INCOMPLETE**: all 72 Azure analyses and staged model responses still need genuine owner recording. Do not use `--allow-incomplete` as the production release gate.
 
