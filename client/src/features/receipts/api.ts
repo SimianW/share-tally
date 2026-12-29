@@ -103,7 +103,11 @@ export function useReceiptApi() {
         queryKey: [`/receipt-drafts/${id}/photo`, expiresAt],
         staleTime: Infinity,
         queryFn: ({ signal }) => transport.blob(`/receipt-drafts/${id}/photo`,
-          AbortSignal.any([signal, AbortSignal.timeout(60_000)])),
+          AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(error => {
+          // The cache treats a 404 as lost access to the whole path, which would also drop a newer photo of this draft.
+          if (error instanceof BillApiError && error.status === 404) throw new Error("Photo unavailable or expired.");
+          throw error;
+        }),
       }),
     };
   }, [getToken, cache, session]);
