@@ -15,9 +15,10 @@ docker build --target api --tag "$api_image" .
 docker build --target web --build-arg VITE_CLERK_PUBLISHABLE_KEY --tag "$web_image" .
 # One failed push ("unknown blob" from GHCR, Drone build 519) failed a whole
 # release. Repeating a push is safe: layers already uploaded are reused.
+# KILL, because a hung Docker client exits 0 on TERM and BusyBox passes that on.
 push() {
   attempt=1
-  until timeout 300 docker push "$1"; do
+  until timeout -s KILL 300 docker push "$1"; do
     echo "Push attempt $attempt of 3 failed: $1" >&2
     [ "$attempt" -lt 3 ] || exit 1
     attempt=$((attempt + 1))

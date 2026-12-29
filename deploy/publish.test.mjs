@@ -11,7 +11,8 @@ const apiPush = 'push ghcr.io/simianw/share-tally-api:abc123'
 const webPush = 'push ghcr.io/simianw/share-tally-web:abc123'
 
 // Logs each command. Push number N ends as word N of PUSH_OUTCOMES says; a hung
-// push ends only when the stub `timeout` below bounds it.
+// push ends only when the stub `timeout` below stops it. Like the real client,
+// it then exits 0 on SIGTERM.
 const dockerStub = `#!/bin/sh
 case "$1" in
   login) cat >/dev/null; echo login >>"$DOCKER_LOG"; exit 0 ;;
@@ -21,12 +22,21 @@ esac
 number=$(grep -c '^push ' "$DOCKER_LOG")
 case "$(echo "$PUSH_OUTCOMES" | cut -d ' ' -f "$number")" in
   ok) exit 0 ;;
-  hang) [ -n "\${PUSH_TIME_LIMIT:-}" ] || echo 'hung forever' >>"$DOCKER_LOG"; exit 143 ;;
+  hang)
+    case "$PUSH_STOP_SIGNAL" in
+      KILL) exit 137 ;;
+      TERM) exit 0 ;;
+      *) echo 'hung forever' >>"$DOCKER_LOG"; exit 1 ;;
+    esac ;;
   *) echo 'unknown blob' >&2; exit 1 ;;
 esac
 `
+// Like BusyBox in the publish step's image, passes on the command's own status
+// instead of reporting 124.
 const timeoutStub = `#!/bin/sh
-export PUSH_TIME_LIMIT="$1"
+PUSH_STOP_SIGNAL=TERM
+if [ "$1" = -s ]; then PUSH_STOP_SIGNAL="$2"; shift 2; fi
+export PUSH_STOP_SIGNAL
 shift
 exec "$@"
 `
@@ -46,7 +56,7 @@ async function publish(t, pushOutcomes) {
       PATH: `${directory}:${process.env.PATH}`,
       DOCKER_LOG: log,
       PUSH_OUTCOMES: pushOutcomes,
-      PUSH_TIME_LIMIT: '',
+      PUSH_STOP_SIGNAL: '',
       GHCR_USERNAME: 'user',
       GHCR_TOKEN: 'token',
       DRONE_COMMIT_SHA: 'abc123',
