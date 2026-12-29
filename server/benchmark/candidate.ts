@@ -73,7 +73,7 @@ export const candidateAdapter: BenchmarkAdapter = {
       const config = candidateConfig(input.recording.config);
       // Drift and no-call mismatches are benchmark errors, outside production fallback catches.
       const outcome = input.replay(candidateInput(evidence, config), { version: CANDIDATE_MODEL_VERSION, config });
-      if ((outcome.kind === "skipped") !== (items.length === 0))
+      if ((outcome.kind === "skipped") !== (items.length === 0) || (outcome.kind === "skipped" && outcome.reason !== "no-items"))
         throw new RecordingError("Candidate no-items/model-call drift.");
       attempt = modelAttempt(outcome);
     }

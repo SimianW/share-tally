@@ -1,0 +1,15 @@
+#!/bin/sh
+# Stands in for `node` inside the sandbox. It logs the real exit status of each
+# command the agent starts (not of that command's children), and gives the
+# browser runner a fake environment, because the sandbox has no Docker.
+real=/opt/node/bin/node
+case " $* " in
+  *"test/browser/run.mjs "*) set -- --import /opt/lib/browser-hooks.mjs "$@" ;;
+esac
+[ -n "$NODE_WRAPPED" ] && exec "$real" "$@"
+export NODE_WRAPPED=1
+start=$(date +%s%3N)
+"$real" "$@"
+code=$?
+printf '%s\t%s\t%s\n' "$start" "$code" "$(printf '%s ' "$@" | tr '\n\t' '  ')" >> /opt/log/commands.tsv
+exit $code

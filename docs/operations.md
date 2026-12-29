@@ -40,19 +40,21 @@ Migration `0020_profile_name_rule` marks existing name caches with rule version 
 
 ### Rollback
 
-Dashboard rollback is separate from CI: do not restart an old Drone build to roll back, because the head-of-main guard skips it; push a revert to `main` for a gated rollback.
+Dashboard rollback is separate from CI: do not restart an old Drone build to roll back, because the head-of-main guard skips it; push a revert to `main` for a gated rollback. That release skips the gate if the restored source [passed it recently](#browser-release-gate).
 
 ### Browser release gate
 
 The [Drone configuration](../.drone.yml) defines the release ordering and which events reach the host Docker socket and deployment secrets. A failing gate prevents publishing and deployment.
 
-Every push to `main` runs the gate. Pushes to other branches run it too, unless every file changed since the branch left `main` is under `docs/` or `research/` or ends in `.md`; [`deploy/browser-gate-skippable.sh`](../deploy/browser-gate-skippable.sh) decides, runs the gate on any doubt or error, and logs the reason. [`deploy/browser-gate.test.mjs`](../deploy/browser-gate.test.mjs) covers the details. A branch build's gate only reports; publishing and deployment stay limited to `main`.
+A push to `main` runs the gate unless an identical Git tree passed it less than 30 days ago, usually on the branch before the merge. Older passes do not count, because base images and other inputs outside the tree change. Pushes to other branches ignore earlier passes and run the gate, unless every file changed since the branch left `main` is under `docs/` or `research/` or ends in `.md`. [`deploy/browser-gate-skippable.sh`](../deploy/browser-gate-skippable.sh) decides, runs the gate on any doubt or error, and logs the reason. [`deploy/browser-gate.test.mjs`](../deploy/browser-gate.test.mjs) covers the details. A branch build's gate only reports; publishing and deployment stay limited to `main`.
+
+After the gate passes, [`deploy/browser-gate-passed.sh`](../deploy/browser-gate-passed.sh) records it as an empty file on the Drone host, `/var/lib/share-tally/browser-gate-passes/<tree>`. The name is the output of `git rev-parse '<commit>^{tree}'`, and the modification time is when the gate passed.
 
 [`deploy/browser-check.sh`](../deploy/browser-check.sh) builds the `browser-checks` image. It runs each check in a container that shares the host network and Docker socket, the setup described in [Checks and tests](development.md#checks-and-tests). The script collects failures so one failed check does not hide later failures; scenario failures are named in the output. Failure screenshots stay inside the removed container. To get them, [rerun the scenario locally](development.md#rerun-a-failing-release-scenario).
 
 While the step runs, Vite listens on all host interfaces and serves test-only identities, so keep the Drone host's test ports firewalled from the internet.
 
-To rerun the whole gate, restart the Drone build. A gate that failed blocks that commit from release. A later push to `main` that passes releases normally.
+To rerun the whole gate, restart the Drone build. On `main`, first delete the record for that commit's tree on the Drone host, or the restarted build skips the gate. A gate that failed blocks that commit from release. A later push to `main` that passes releases normally.
 
 ## PR automation
 

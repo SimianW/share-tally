@@ -14,6 +14,7 @@
   "scripts": {
     "dev": "node ../scripts/build-domain.mjs && vite",
     "build": "node ../scripts/build-domain.mjs && tsc -b && vite build",
+    "typecheck": "node ../scripts/build-domain.mjs && tsc -b",
     "lint": "eslint . && node scripts/check-tokens.mjs && node scripts/check-module-boundaries.mjs",
     "preview": "vite preview",
     "generate:emoji": "node scripts/generate-emoji-data.mjs",
@@ -25,7 +26,7 @@
     "test:environment": "node ../scripts/build-domain.mjs && node ../scripts/heavy-lock.mjs node --test test/browser/environment.test.mjs test/browser/nginx.test.mjs",
     "test:nginx": "node --test test/browser/nginx.test.mjs",
     "test:network-isolation": "node ../scripts/build-domain.mjs && node ../scripts/heavy-lock.mjs node --test test/browser/network-isolation.test.mjs",
-    "test:unit": "node ../scripts/build-domain.mjs && node --test scripts/test-*.mjs ../deploy/release.test.mjs ../deploy/browser-gate.test.mjs ../scripts/gate.test.mjs"
+    "test:unit": "node ../scripts/build-domain.mjs && node --test scripts/test-*.mjs ../deploy/release.test.mjs ../deploy/browser-gate.test.mjs ../deploy/publish.test.mjs ../scripts/gate.test.mjs"
   },
   "dependencies": {
     "@clerk/react": "^6.15.1",

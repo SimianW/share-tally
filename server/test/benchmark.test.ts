@@ -64,15 +64,14 @@ test("shared Azure descriptions preserve source bindings across filtering and ig
     { valueObject: { Description: { valueString: "COUPON" } } },
     { valueObject: { Description: { content: "BREAD" } } },
   ] } } }] };
-  const projected = projectAzureDescriptions(analysis, { supportedFields: ["items", "items.description", "items.linePrice"], items: [
+  const projected = projectAzureDescriptions(analysis, { supportedFields: ["items", "items.linePrice"], items: [
     { sourceIndex: 2, description: "RAW WHOLE ROW 3", azureDescription: "PLUGIN FABRICATION", linePrice: 100 },
     { sourceIndex: 0, description: "RAW WHOLE ROW 1", linePrice: 200 },
   ] });
   assert.deepEqual(projected.items?.map((item) => item.azureDescription), ["BREAD", "MILK"]);
   const score = scoreReceipt({ items: [{ description: "MILK", linePrice: 200 }, { description: "BREAD", linePrice: 100 }] }, projected);
   assert.deepEqual(score.matching, { matched: 2, missing: 0, extra: 0 });
-  assert.equal(score.fields["items.description"].correct, 0);
-  assert.equal(score.fields["items.azureDescription"].correct, 2);
+  assert.deepEqual([score.fields["items.azureDescription"].correct, score.fields["items.azureDescription"].scored], [2, 2]);
   assert.deepEqual(aggregateScores([score, score]).matching, { matched: 4, missing: 0, extra: 0 });
   assert.throws(() => projectAzureDescriptions(analysis, { supportedFields: ["items"], items: [{ description: "unbound" }] }), /sourceIndex/);
   assert.throws(() => projectAzureDescriptions(analysis, { supportedFields: ["items"], items: [{ sourceIndex: 0 }, { sourceIndex: 0 }] }), /sourceIndex/);

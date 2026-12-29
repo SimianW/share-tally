@@ -4,12 +4,12 @@ import { recordedItemIds, replayModel, type ModelRecording, type ModelOutcome } 
 
 /**
  * A trusted local plugin. It receives evidence, never labels, image paths, or ground truth.
- * items.description measures the pipeline's actual originalText, NOT its display name.
+ * An item's description is the pipeline's actual originalText, NOT its display name. It is not scored.
  * Every predicted item must set sourceIndex to its ORIGINAL raw Azure Items index,
  * preserving that binding through filtering/reordering (#52 removes coupon rows).
  * Set sourceIndex:null only for a newly created row without Azure item provenance.
  * invokeAdapter owns items.azureDescription: it overwrites plugin values using the same
- * raw Azure Description helper for every pipeline. That separate metric is also the
+ * raw Azure Description helper for every pipeline. That metric scores printed names and is the
  * preferred description evidence for one-to-one matching (with code and line price).
  */
 export interface BenchmarkAdapter {
@@ -31,7 +31,7 @@ export function azurePrintedDescription(rawItem: { valueObject?: { Description?:
   const field = rawItem?.valueObject?.Description;
   return field?.valueString ?? field?.content ?? null;
 }
-export const PIPELINE_FIELDS: BenchmarkPrediction["supportedFields"] = ["merchant", "currency", "items", "items.description", "items.productCode", "items.quantity", "items.unit", "items.unitPrice", "items.linePrice", "items.ownDiscount", "receiptDiscounts", "charges", "subtotal", "taxLines", "taxTotal", "taxMode", "total"];
+export const PIPELINE_FIELDS: BenchmarkPrediction["supportedFields"] = ["merchant", "currency", "items", "items.productCode", "items.quantity", "items.unit", "items.unitPrice", "items.linePrice", "items.ownDiscount", "receiptDiscounts", "charges", "subtotal", "taxLines", "taxTotal", "taxMode", "total"];
 /**
  * Both frozen #48 and current production map the Azure result inside the extractor and answer any
  * mapping failure with a 502: the user gets no extraction and no model call is made. Examples are
