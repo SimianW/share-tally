@@ -1,218 +1,26 @@
 import assert from "node:assert/strict";
-import { after, before, beforeEach, test } from "node:test";
-import { fork, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
+import { test } from "node:test";
 import {
-  PostgreSqlContainer,
-  type StartedPostgreSqlContainer,
-} from "@testcontainers/postgresql";
-import { Pool } from "pg";
-import { drizzle } from "drizzle-orm/node-postgres";
-import { migrate } from "drizzle-orm/node-postgres/migrator";
-import { startDatabaseProxy, type DatabaseProxy } from "./database-proxy.js";
+  api,
+  awaitModelDraft,
+  billCreate,
+  child,
+  clerk,
+  create,
+  eventually,
+  json,
+  modelControl,
+  pool,
+  releaseHeldModel,
+  scanLogs,
+  scannedDraft,
+  setup,
+  startServer,
+  stopServer,
+  stream,
+} from "./bill-fixture.js";
 
-let container: StartedPostgreSqlContainer | undefined;
-// The API reaches PostgreSQL through the proxy; the suite's own pool connects
-// directly, so test reads and setup never count as API traffic.
-let proxy: DatabaseProxy | undefined;
-let pool: Pool;
-let child: ChildProcess | undefined;
-let baseUrl: string;
-const scanLogs: string[] = [];
-
-async function startServer() {
-  assert.ok(container && proxy);
-  // Never read .env or use the developer's DATABASE_URL in this suite.
-  const processUnderTest = fork(
-    new URL("./server-process.ts", import.meta.url),
-    {
-      execArgv: ["--import=tsx"],
-      env: {
-        PATH: process.env.PATH,
-        DATABASE_URL: proxy.url(container.getConnectionUri()),
-      },
-      stdio: ["ignore", "pipe", "inherit", "ipc"],
-    },
-  );
-  let output = '';
-  processUnderTest.stdout!.on('data', (chunk: Buffer) => {
-    process.stdout.write(chunk);
-    output += chunk.toString();
-    let newline;
-    while ((newline = output.indexOf('\n')) >= 0) {
-      const line = output.slice(0, newline);
-      if (line.startsWith('Receipt scan ')) scanLogs.push(line.slice('Receipt scan '.length));
-      output = output.slice(newline + 1);
-    }
-  });
-  child = processUnderTest;
-  const port = await new Promise<number>((resolve, reject) => {
-    const timer = setTimeout(
-      () => reject(new Error("Test server startup timed out")),
-      30_000,
-    );
-    processUnderTest.once("message", (message) => {
-      clearTimeout(timer);
-      if (typeof message !== "number") reject(new Error("Invalid server port"));
-      else resolve(message);
-    });
-    processUnderTest.once("exit", (code) => {
-      clearTimeout(timer);
-      reject(new Error(`Test server exited before startup: ${code}`));
-    });
-    processUnderTest.once("error", (error) => {
-      clearTimeout(timer);
-      reject(error);
-    });
-  });
-  baseUrl = `http://127.0.0.1:${port}`;
-}
-
-async function stopServer() {
-  const running = child;
-  child = undefined;
-  if (!running || running.exitCode !== null || running.signalCode !== null)
-    return;
-  const exited = once(running, "exit");
-  const timer = setTimeout(() => running.kill("SIGKILL"), 5_000);
-  running.kill("SIGTERM");
-  try {
-    await exited;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-before(
-  async () => {
-    container = await new PostgreSqlContainer("postgres:17.6-alpine").start();
-    pool = new Pool({ connectionString: container.getConnectionUri() });
-    // Apply the committed migration history, rather than creating a test-only schema.
-    await migrate(drizzle(pool), { migrationsFolder: "./drizzle" });
-    proxy = await startDatabaseProxy(container.getHost(), container.getPort());
-    await startServer();
-  },
-  { timeout: 120_000 },
-);
-
-after(async () => {
-  try {
-    await stopServer();
-  } finally {
-    try {
-      proxy?.close();
-      await pool?.end();
-    } finally {
-      await container?.stop();
-    }
-  }
-});
-
-beforeEach(async () => {
-  // Clear only this suite's isolated database, including dependent bill tables.
-  await pool.query(
-    "TRUNCATE TABLE note_photos, item_claims, bill_items, receipt_evidence, receipt_photos, receipt_drafts, repayments, bill_shares, bills, group_members, groups, users",
-  );
-  await clerk("reset-profiles", "profiles-reset");
-});
-
-// Controls the test server's Clerk account fields, as Clerk itself would hold them.
-async function clerk(message: unknown, reply: string) {
-  const replied = new Promise<void>((resolve) => {
-    const received = (response: unknown) => {
-      if (response !== reply) return;
-      child!.off("message", received);
-      resolve();
-    };
-    child!.on("message", received);
-  });
-  child!.send(message as string);
-  await replied;
-}
-
-async function api(
-  path: string,
-  token = "alice-token",
-  method = "GET",
-  body?: unknown,
-) {
-  // Legacy scenarios use the current view; explicit revision bodies exercise stale clients.
-  if (
-    method === "POST" &&
-    path.endsWith("/share") &&
-    body &&
-    typeof body === "object" &&
-    !("revision" in body)
-  ) {
-    const response = await api(path.slice(0, -6), token);
-    const current = response.ok ? (await response.json()).bill : null;
-    const own = current?.participants.find(
-      (p: { isCurrentUser: boolean }) => p.isCurrentUser,
-    );
-    body = {
-      ...body,
-      revision: current?.revision ?? 1,
-      expectedAmountCents: own?.amountCents ?? null,
-    };
-  }
-  return fetch(`${baseUrl}/api${path}`, {
-    method,
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": "application/json",
-    },
-    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    signal: AbortSignal.timeout(10_000),
-  });
-}
-
-async function json(response: Response, status = 200) {
-  assert.equal(response.status, status, await response.clone().text());
-  assert.equal(response.headers.get("cache-control"), "no-store");
-  return response.json();
-}
-
-async function create(
-  token = "alice-token",
-  icon = { type: "unicode", value: "👨‍👩‍👧‍👦" },
-) {
-  return (
-    await json(
-      await api("/groups", token, "POST", { name: " Costco ", icon }),
-      201,
-    )
-  ).group;
-}
-
-async function setup(all = true) {
-  const group = await create();
-  const invite = await json(await api(`/groups/${group.id}/invitation`));
-  const token = invite.path.split("/").at(-1);
-  await json(await api("/groups/join", "bob-token", "POST", { token }));
-  if (all)
-    await json(await api("/groups/join", "carol-token", "POST", { token }));
-  const detail = (await json(await api(`/groups/${group.id}`))).group;
-  const ids = Object.fromEntries(
-    detail.members.map((m: { displayName: string; id: string }) => [
-      m.displayName,
-      m.id,
-    ]),
-  );
-  const draft = {
-    requestId: crypto.randomUUID(),
-    title: " Costco run ",
-    purchaseDate: "2026-01-01",
-    timeZone: "America/Toronto",
-    notes: "Snacks",
-    totalCents: 10000,
-    participantIds: Object.values(ids),
-  };
-  return { group, ids, draft, path: `/groups/${group.id}/bills` };
-}
-async function billCreate(path: string, draft: unknown, status = 201) {
-  return (await json(await api(path, "alice-token", "POST", draft), status))
-    .bill;
-}
 async function submit(
   id: string,
   amountCents: unknown,
@@ -1665,43 +1473,6 @@ test("initiator-only correction completes immediately when the amount matches", 
   await shareAt(created.id, done.revision, 9997, 9996, "alice-token", 409);
 });
 
-async function stream(groupId: string, token = 'bob-token') {
-  const controller = new AbortController();
-  const response = await fetch(`${baseUrl}/api/groups/${groupId}/events`, {
-    headers: { Authorization: `Bearer ${token}` }, signal: controller.signal,
-  });
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
-  assert.equal(response.headers.get('x-accel-buffering'), 'no');
-  const frames: string[] = [];
-  const reader = response.body!.getReader();
-  const reading = (async () => {
-    let buffer = '';
-    const decoder = new TextDecoder();
-    try {
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) return;
-        buffer += decoder.decode(value, { stream: true });
-        let end;
-        while ((end = buffer.indexOf('\n\n')) >= 0) {
-          frames.push(buffer.slice(0, end));
-          buffer = buffer.slice(end + 2);
-        }
-      }
-    } catch (error) { if (!controller.signal.aborted) throw error; }
-    finally { reader.releaseLock(); }
-  })();
-  return { frames, reading, async close() { controller.abort(); await reading; } };
-}
-async function eventually(check: () => boolean | Promise<boolean>, timeout = 3000) {
-  const deadline = Date.now() + timeout;
-  while (!(await check())) {
-    assert.ok(Date.now() < deadline, 'Expected stream event before deadline');
-    await new Promise(resolve => setTimeout(resolve, 10));
-  }
-}
-
 test('SSE requires membership, isolates groups, and announces committed bills only', async () => {
   const { group, path, draft, ids } = await setup(false);
   assert.equal((await api(`/groups/${group.id}/events`, 'unknown')).status, 401);
@@ -1739,56 +1510,6 @@ test('SSE requires membership, isolates groups, and announces committed bills on
     assert.deepEqual((await json(await api(path, 'bob-token'))).ledger, completed.ledger);
     assert.equal(isolated.frames.length, 1);
   } finally { await watching.close(); await isolated.close(); }
-});
-
-test('SSE heartbeats, bounded authentication lifetime, and reconnects do not write finances', async () => {
-  const { group } = await setup(false);
-  const watching = await stream(group.id);
-  try {
-    await eventually(() => watching.frames.some(f => f === ': heartbeat'), 12_000);
-    await Promise.race([watching.reading, new Promise((_, reject) => {
-      const timer = setTimeout(() => reject(new Error('Stream did not expire')), 22_000);
-      timer.unref();
-    })]);
-    const ready = JSON.parse(watching.frames.find(f => f.startsWith('event: ready'))!.split('data: ')[1]!);
-    const renewals = watching.frames.filter(f => f.startsWith('event: renew'));
-    assert.equal(renewals.length, 1, 'Announce renewal once before closing');
-    assert.equal(JSON.parse(renewals[0]!.split('data: ')[1]!).expiresAt, ready.expiresAt);
-    assert.ok(Number.isFinite(ready.expiresAt), 'Ready exposes the enforced stream deadline');
-    const again = await stream(group.id);
-    try { await eventually(() => again.frames.some(f => f.includes('event: ready'))); }
-    finally { await again.close(); }
-    assert.equal((await pool.query('SELECT count(*)::int AS n FROM bills')).rows[0].n, 0);
-  } finally { await watching.close(); }
-});
-
-test('SSE announces the verified token deadline and permits overlap without extending it', async () => {
-  const { group, path, draft } = await setup();
-  await clerk({ streamLifetimeMs: 7000 }, 'stream-lifetime-set');
-  const started = Date.now();
-  const watching = await stream(group.id);
-  try {
-    await eventually(() => watching.frames.some(f => f.startsWith('event: ready')));
-    const ready = JSON.parse(watching.frames[0]!.split('data: ')[1]!);
-    assert.ok(ready.expiresAt >= started + 6900 && ready.expiresAt <= Date.now() + 7000);
-    await eventually(() => watching.frames.some(f => f.startsWith('event: renew')), 4000);
-    assert.ok(Date.now() < ready.expiresAt - 3500, 'Renewal precedes expiry by five seconds');
-    const replacement = await stream(group.id);
-    try {
-      await eventually(() => replacement.frames.some(f => f.startsWith('event: ready')));
-      await billCreate(path, draft);
-      await eventually(() => watching.frames.some(f => f.startsWith('event: changed')) && replacement.frames.some(f => f.startsWith('event: changed')));
-      await watching.reading;
-      assert.ok(Date.now() < ready.expiresAt + 500, 'The old deadline is not extended');
-    } finally { await replacement.close(); }
-    await clerk({ streamLifetimeMs: 1000 }, 'stream-lifetime-set');
-    const short = await stream(group.id);
-    try { await eventually(() => short.frames.some(f => f.startsWith('event: renew')), 500); }
-    finally { await short.close(); }
-  } finally {
-    await watching.close();
-    await clerk({ streamLifetimeMs: null }, 'stream-lifetime-set');
-  }
 });
 
 test("actual partial repayments affect balances only after recipient confirmation", async () => {
@@ -2995,38 +2716,6 @@ test('recorded Azure evidence follows the scanned draft and expires with its pho
   }
 });
 
-async function modelControl(message: string, expected: string) {
-  const response = once(child!, 'message');
-  child!.send(message);
-  assert.equal((await response)[0], expected);
-}
-
-async function releaseHeldModel() {
-  const release = once(child!, 'message');
-  child!.send('release-model');
-  assert.equal((await release)[0], 'model-released');
-}
-
-async function scannedDraft() {
-  const { group, draft } = await setup(false);
-  const { requestId: _requestId, ...fields } = draft;
-  const id = crypto.randomUUID();
-  const sharp = (await import('sharp')).default;
-  const photoBase64 = (await sharp({ create: { width: 30, height: 60, channels: 3, background: 'white' } }).png().toBuffer()).toString('base64');
-  const data = { ...fields, mode: 'items', items: [] };
-  const saved = (await json(await api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', { revision: 0, data, photoBase64 }))).draft;
-  return { group, id, data, photoBase64, saved };
-}
-
-async function awaitModelDraft(id: string, timeout = 3_000) {
-  let current: any;
-  await eventually(async () => {
-    current = (await json(await api(`/receipt-drafts/${id}`))).draft;
-    return current.processingStatus !== 'processing';
-  }, timeout);
-  return current;
-}
-
 test('per-scan latency logs contain timings and outcome but no receipt details', async () => {
   const { id, saved } = await scannedDraft();
   await modelControl('recorded-evidence', 'recorded-evidence-ready');
@@ -3217,30 +2906,6 @@ test('model errors, invalid results, and partial answers fall back only for affe
   }
 });
 
-test('a model still running after 40 seconds falls back and its late answer cannot overwrite the draft', { timeout: 70_000 }, async () => {
-  const { id, saved } = await scannedDraft();
-  await modelControl('recorded-evidence', 'recorded-evidence-ready');
-  await modelControl('hold-model', 'holding-model');
-  try {
-    const held = once(child!, 'message');
-    const scanned = await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }));
-    assert.equal((await held)[0], 'model-held');
-    assert.equal(scanned.draft.processingStatus, 'processing');
-    const finished = await awaitModelDraft(id, 45_000);
-    assert.equal(finished.processingStatus, 'fallback');
-    assert.equal(finished.revision, scanned.draft.revision + 1);
-    assert.ok(finished.data.items.every((item: { taxable: boolean; taxNotChecked: boolean }) => item.taxable && item.taxNotChecked));
-    await releaseHeldModel();
-    await new Promise(resolve => setTimeout(resolve, 250));
-    const after = (await json(await api(`/receipt-drafts/${id}`))).draft;
-    assert.equal(after.revision, finished.revision);
-    assert.deepEqual(after.data.items, finished.data.items);
-  } finally {
-    child!.send('release-model');
-    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
-  }
-});
-
 test('model taxability reallocates all printed tax without changing Azure amounts', async () => {
   await modelControl('allocation-receipt', 'allocation-receipt-ready');
   try {
@@ -3314,36 +2979,6 @@ test('reading a stale processing draft falls back without a restart', async () =
   }
 });
 
-test('a near-deadline draft recovers promptly after restart without any draft read', { timeout: 30_000 }, async () => {
-  const { group, id, saved } = await scannedDraft();
-  await modelControl('recorded-evidence', 'recorded-evidence-ready');
-  await modelControl('hold-model', 'holding-model');
-  const held = once(child!, 'message');
-  const scanned = await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }));
-  assert.equal((await held)[0], 'model-held');
-  await stopServer();
-  await startServer();
-  const watching = await stream(group.id);
-  try {
-    await eventually(() => watching.frames.some(frame => frame.includes('event: ready')));
-    assert.equal((await pool.query('SELECT processing_status FROM receipt_drafts WHERE id = $1', [id])).rows[0].processing_status, 'processing');
-    // Simulate a server coming back near the original 40-second deadline. No GET
-    // is made until after the restarted server's periodic recovery and SSE event.
-    await pool.query("UPDATE receipt_drafts SET processing_started_at = now() - interval '39 seconds' WHERE id = $1", [id]);
-    await eventually(async () => (await pool.query('SELECT processing_status FROM receipt_drafts WHERE id = $1', [id])).rows[0].processing_status === 'fallback', 5_000);
-    await eventually(() => watching.frames.some(frame => frame.includes('event: changed')));
-    const recovered = (await json(await api(`/receipt-drafts/${id}`))).draft;
-    assert.equal(recovered.revision, scanned.draft.revision + 1);
-    assert.ok(recovered.data.items.every((item: { taxNotChecked: boolean }) => item.taxNotChecked));
-  } finally {
-    await watching.close();
-  }
-  // The sweep that settled the draft saw it, so one more sweep runs about two
-  // seconds later, finds none and ends recovery.
-  await new Promise(resolve => setTimeout(resolve, 3_500));
-  assert.equal(await proxy!.trafficDuring(5_000), 0);
-});
-
 test('production startup sequence recovers processing drafts left stale by a stopped server', async () => {
   const { id, saved } = await scannedDraft();
   await modelControl('recorded-evidence', 'recorded-evidence-ready');
@@ -3361,100 +2996,6 @@ test('production startup sequence recovers processing drafts left stale by a sto
   assert.equal(row.rows[0].revision, scanned.draft.revision + 1);
   const recovered = (await json(await api(`/receipt-drafts/${id}`))).draft;
   assert.ok(recovered.data.items.every((item: { taxable: boolean; taxNotChecked: boolean }) => item.taxable && item.taxNotChecked));
-});
-
-// The model answers, after holding for answerAfterMs, while PostgreSQL
-// refuses connections, so the completion write fails. Returns once the draft
-// is confirmed to be still processing.
-async function interruptCompletion(answerAfterMs = 0, outage: 'refusing' | 'stalled' = 'refusing') {
-  const { group, id, saved } = await scannedDraft();
-  await modelControl('recorded-evidence', 'recorded-evidence-ready');
-  await modelControl('hold-model', 'holding-model');
-  const held = once(child!, 'message');
-  const scanned = (await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }))).draft;
-  assert.equal((await held)[0], 'model-held');
-  const answerAt = new Date(scanned.processingStartedAt).getTime() + answerAfterMs;
-  await new Promise(resolve => setTimeout(resolve, Math.max(0, answerAt - Date.now())));
-  // Opened late: a stream lasts at most 30 seconds.
-  const watching = await stream(group.id);
-  await eventually(() => watching.frames.some(frame => frame.includes('event: ready')));
-  const events = () => watching.frames.filter(frame => frame.includes('event: changed')).length;
-  const eventsBefore = events();
-  proxy!.set(outage);
-  await releaseHeldModel();
-  // Long enough for the first write and a retry to fail.
-  await new Promise(resolve => setTimeout(resolve, 2_500));
-  const row = async () => (await pool.query('SELECT processing_status, revision FROM receipt_drafts WHERE id = $1', [id])).rows[0];
-  assert.equal((await row()).processing_status, 'processing');
-  return { id, scanned, watching, row, settled: () => events() > eventsBefore };
-}
-
-async function settleAfterOutage(interrupted: Awaited<ReturnType<typeof interruptCompletion>>, status: string, withinMs = 5_000) {
-  const { id, scanned, watching, row, settled } = interrupted;
-  try {
-    await eventually(async () => (await row()).processing_status !== 'processing', withinMs);
-    assert.equal((await row()).processing_status, status);
-    assert.equal((await row()).revision, scanned.revision + 1);
-    await eventually(settled);
-    const draft = (await json(await api(`/receipt-drafts/${id}`))).draft;
-    assert.equal(draft.revision, scanned.revision + 1);
-    return draft;
-  } finally {
-    await watching.close();
-    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
-  }
-}
-
-test('a completion write that fails during a database outage applies the model result once the database returns', async () => {
-  const interrupted = await interruptCompletion();
-  try {
-    proxy!.set('up');
-    const draft = await settleAfterOutage(interrupted, 'ready');
-    assert.deepEqual(draft.data.items.map((item: { name: string }) => item.name), ['Friendly item 1', 'Friendly item 2', 'Friendly item 3']);
-  } finally {
-    proxy!.set('up');
-    child!.send('release-model');
-  }
-  // Retries end once the draft settles.
-  await new Promise(resolve => setTimeout(resolve, 2_500));
-  assert.equal(await proxy!.trafficDuring(4_000), 0);
-});
-
-test('a completion write left unanswered by a stalled database is retried on another connection', { timeout: 30_000 }, async () => {
-  // The first write's connection stays open but its query is never answered.
-  const interrupted = await interruptCompletion(0, 'stalled');
-  try {
-    proxy!.set('up');
-    const draft = await settleAfterOutage(interrupted, 'ready', 12_000);
-    assert.deepEqual(draft.data.items.map((item: { name: string }) => item.name), ['Friendly item 1', 'Friendly item 2', 'Friendly item 3']);
-  } finally {
-    proxy!.set('up');
-    child!.send('release-model');
-  }
-  await new Promise(resolve => setTimeout(resolve, 2_500));
-  assert.equal(await proxy!.trafficDuring(4_000), 0);
-  // The abandoned attempt's connection dies later; the API keeps serving.
-  proxy!.set('refusing');
-  proxy!.set('up');
-  await new Promise(resolve => setTimeout(resolve, 500));
-  assert.equal((await api(`/receipt-drafts/${interrupted.id}`)).status, 200);
-});
-
-test('a model answer whose completion is retried past the 40-second deadline falls back', { timeout: 70_000 }, async () => {
-  const interrupted = await interruptCompletion(36_000);
-  try {
-    const deadline = new Date(interrupted.scanned.processingStartedAt).getTime() + 40_000;
-    await new Promise(resolve => setTimeout(resolve, deadline - Date.now() + 500));
-    assert.equal((await interrupted.row()).processing_status, 'processing');
-    proxy!.set('up');
-    const draft = await settleAfterOutage(interrupted, 'fallback');
-    assert.ok(draft.data.items.every((item: { taxable: boolean; taxNotChecked: boolean }) => item.taxable && item.taxNotChecked));
-  } finally {
-    proxy!.set('up');
-    child!.send('release-model');
-  }
-  await new Promise(resolve => setTimeout(resolve, 2_500));
-  assert.equal(await proxy!.trafficDuring(4_000), 0);
 });
 
 test('an unassigned positive receipt tax saves as a draft but blocks initiation until tax is assignable', async () => {
