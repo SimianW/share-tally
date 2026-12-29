@@ -2,7 +2,7 @@
 // Only explicitly supported fields are scored; a missing recorded value is not an unsupported field.
 export const SCORED_FIELDS = [
   "merchant", "currency", "items.count", "items.missing", "items.extra",
-  "items.description", "items.azureDescription", "items.productCode", "items.quantity", "items.unit",
+  "items.azureDescription", "items.productCode", "items.quantity", "items.unit",
   "items.unitPrice", "items.linePrice", "items.ownDiscount",
   "receiptDiscounts", "subtotal", "taxLines", "taxTotal", "taxMode",
   "charges", "rounding", "total", "taxability",
@@ -31,6 +31,8 @@ export interface ReceiptItemLabel {
   ownDiscount?: Maybe<number>;
 }
 export interface ReceiptItemPrediction extends Omit<ReceiptItemLabel, "id"> {
+  /** Full printed line. Not scored; matches rows only when Azure returned no Description. */
+  description?: Maybe<string>;
   /** Original raw Azure Items index, preserved through filtering/reordering; null for new rows. */
   sourceIndex?: number | null;
   /** Runner-owned raw Azure Description projection, never a pipeline display name. */
@@ -108,7 +110,7 @@ export interface GateResult {
   incompleteFields: ScoredField[];
 }
 
-const ITEM_FIELDS = ["description", "productCode", "quantity", "unit", "unitPrice", "linePrice", "ownDiscount"] as const;
+const ITEM_FIELDS = ["productCode", "quantity", "unit", "unitPrice", "linePrice", "ownDiscount"] as const;
 type ItemField = (typeof ITEM_FIELDS)[number];
 const COLLECTIONS = ["receiptDiscounts", "taxLines", "charges"] as const;
 const defined = (value: unknown): boolean => value !== null && value !== undefined;
@@ -148,7 +150,7 @@ function normalizedText(text: string): string {
 }
 function valueEqual(field: ScoredField, a: unknown, b: unknown): boolean {
   if (typeof a === "string" && typeof b === "string") {
-    if (field === "items.description" || field === "items.azureDescription" || field === "merchant") return normalizedText(a) === normalizedText(b);
+    if (field === "items.azureDescription" || field === "merchant") return normalizedText(a) === normalizedText(b);
     // Decimal strings are normalized without using floating point.
     if (field === "items.quantity" || field === "taxLines.rate") return decimalEqual(a, b);
     return a.trim().toLowerCase() === b.trim().toLowerCase();
