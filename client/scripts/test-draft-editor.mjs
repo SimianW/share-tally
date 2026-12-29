@@ -113,6 +113,19 @@ test("a live update does not overwrite unrelated local edits on a ready draft", 
   assert.equal(state.server.revision, 4);
 });
 
+test("a draft switched to By amount elsewhere leaves the Items step for People", () => {
+  const manual = saved(4, { mode: "manual", items: [], totalCents: 1200 });
+  const onItems = run(open(saved(3)), { type: "stepChosen", step: 1 });
+  const live = run(onItems, { type: "remoteDraft", draft: manual });
+  assert.equal(live.local.data.mode, "manual");
+  assert.equal(live.step, 2);
+  // The same switch can arrive before the reply to a scan started here.
+  const scanned = run(onItems, { type: "started", operation: "scanning" },
+    { type: "remoteDraft", draft: saved(6, manual.data) },
+    { type: "scanned", draft: saved(5), warnings: [] });
+  assert.equal(scanned.step, 2);
+});
+
 test("a repeated initiation reuses the original initiation revision after its reply was lost", () => {
   const ready = saved(3, { mode: "manual", items: [], totalCents: 1200 });
   let state = run(open(ready), { type: "stepChosen", step: 2 });

@@ -159,12 +159,15 @@ export function recoverable(recovered: ReceiptDraft | null, server: ReceiptDraft
       recovered.pendingPhoto !== undefined);
 }
 
+// By amount has no Items step: a draft switched to it elsewhere continues on People.
+const withoutEmptyItems = (step: Step, draft: ReceiptDraft): Step => step === 1 && draft.data.mode === "manual" ? 2 : step;
+
 // A reply never replaces a newer draft already delivered over the live stream.
 // An initiated draft stays locked behind its own revision, so only a retry can follow.
 function adopt(state: EditorState, draft: ReceiptDraft): EditorState {
   const newest = newer(state.server, draft);
   const local = newest.billId ? { ...newest, initializationRevision: newest.revision } : newest;
-  return { ...state, server: newest, baseline: newest, local, previewMode: undefined, step: newest.billId ? 2 : state.step };
+  return { ...state, server: newest, baseline: newest, local, previewMode: undefined, step: newest.billId ? 2 : withoutEmptyItems(state.step, newest) };
 }
 
 function clean(state: EditorState) {
@@ -322,7 +325,7 @@ export function reduceEditor(state: EditorState, event: EditorEvent): EditorStat
     case "scanned": {
       // Completion can arrive over the live stream before the scan reply.
       const latest = event.draft.revision < state.local.revision ? state : adopt(state, event.draft);
-      return { ...latest, server: newer(state.server, event.draft), warnings: event.warnings, step: 1 };
+      return { ...latest, server: newer(state.server, event.draft), warnings: event.warnings, step: withoutEmptyItems(1, latest.local) };
     }
     case "remoteDraft": {
       const latest = event.draft;
