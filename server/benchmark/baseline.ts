@@ -40,7 +40,7 @@ export const baselineAdapter: BenchmarkAdapter = {
       if (!items.length) {
         try {
           const outcome = input.replay(noModelInput({ config, items, context }), { version: BASELINE_MODEL_VERSION, config });
-          if (outcome.kind !== "skipped") throw new RecordingError("Baseline no-items/model-call drift.");
+          if (outcome.kind !== "skipped" || outcome.reason !== "no-items") throw new RecordingError("Baseline no-items/model-call drift.");
           return [];
         } catch (error) { replayFailure = error; throw error; }
       }

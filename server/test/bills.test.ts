@@ -2649,6 +2649,103 @@ test('recorded Azure evidence follows the scanned draft and expires with its pho
   }
 });
 
+test('an initiated bill stores no copy of its receipt text, and repeated requests behave as before', async () => {
+  const { group, id, saved } = await scannedDraft();
+  await modelControl('recorded-evidence', 'recorded-evidence-ready');
+  let scanned;
+  try {
+    await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }));
+    scanned = await awaitModelDraft(id);
+  } finally {
+    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
+  }
+  const { originalText, evidence } = scanned.data.items[0];
+  assert.ok(originalText && evidence.content);
+  const initialize = () => api(`/receipt-drafts/${id}/initialize`, 'alice-token', 'POST', { revision: scanned.revision });
+  const { bill } = await json(await initialize());
+  const stored = (await pool.query('SELECT request_payload FROM bills WHERE id = $1', [bill.id])).rows[0].request_payload;
+  assert.deepEqual(JSON.parse(stored), { draftId: id });
+  assert.deepEqual((await json(await initialize())).bill, bill);
+  // The draft's ID is the bill's request ID, so direct creation still cannot reuse it.
+  await json(await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
+    requestId: id, title: bill.title, purchaseDate: bill.purchaseDate, timeZone: 'America/Toronto', notes: '',
+    totalCents: bill.totalCents, participantIds: scanned.data.participantIds,
+  }), 409);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM bills')).rows[0].n, 1);
+});
+
+test('retrying a photo replacement on a scanned draft after a lost reply returns the saved draft', async () => {
+  const { group, id, saved } = await scannedDraft();
+  await modelControl('recorded-evidence', 'recorded-evidence-ready');
+  let scanned;
+  try {
+    await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }));
+    scanned = await awaitModelDraft(id);
+  } finally {
+    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
+  }
+  assert.ok(scanned.data.items[0].evidence);
+  const sharp = (await import('sharp')).default;
+  const photoBase64 = (await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64');
+  // The editor still holds the previous scan's evidence when it sends the new photo.
+  const save = () => api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', { revision: scanned.revision, data: scanned.data, photoBase64 });
+  const replaced = (await json(await save())).draft;
+  assert.equal(replaced.revision, scanned.revision + 1);
+  assert.equal(replaced.data.items[0].evidence, undefined);
+  assert.deepEqual((await json(await save())).draft, replaced);
+});
+
+test('retrying a save with a negative adjustment and an item it cannot reach returns the saved draft', async () => {
+  const { group, draft } = await setup(false);
+  const { requestId: _requestId, ...fields } = draft;
+  for (const [extraCents, prices] of [[-1, [100, 100]], [-50, [100, 0]]] as const) {
+    const id = crypto.randomUUID();
+    const body = { revision: 0, data: { ...fields, mode: 'items',
+      receipt: { subtotalCents: null, taxCents: 0, discountCents: 0, extraCents, pricesIncludeTax: false },
+      items: prices.map((amountCents, index) => ({ id: crypto.randomUUID(), name: `Item ${index}`, originalText: '', quantity: '1', taxable: true, manualFinal: false, amountCents, discountCents: 0, finalCents: null })) } };
+    const save = () => api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', body);
+    const saved = (await json(await save())).draft;
+    assert.equal(saved.data.items[0].finalCents, 100 + extraCents);
+    assert.deepEqual((await json(await save())).draft, saved);
+  }
+});
+
+test('a photo that expires while the purge is running loses its evidence with its bytes', async () => {
+  const waiting = await scannedDraft();
+  const expiring = await scannedDraft();
+  await modelControl('recorded-evidence', 'recorded-evidence-ready');
+  try {
+    await json(await api(`/receipt-drafts/${expiring.id}/extract`, 'alice-token', 'POST', { revision: expiring.saved.revision }));
+    assert.ok((await awaitModelDraft(expiring.id)).data.items[0].evidence);
+  } finally {
+    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
+  }
+  await pool.query("UPDATE receipt_photos SET expires_at = now() - interval '1 second' WHERE draft_id = $1", [waiting.id]);
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT id FROM receipt_drafts WHERE id = $1 FOR UPDATE', [waiting.id]);
+    const purged = modelControl('purge-photos', 'photos-purged');
+    await eventually(async () => (await pool.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'transactionid'")).rows[0].n === 1);
+    // The purge chose its photos before this one expired.
+    await pool.query('UPDATE receipt_photos SET expires_at = now() WHERE draft_id = $1', [expiring.id]);
+    await holder.query('COMMIT');
+    await purged;
+  } finally { holder.release(); }
+  // That purge leaves the later photo whole: bytes, saved scan and the draft's own evidence.
+  const kept = (await pool.query(`SELECT p.base64 <> '' AS bytes, e.draft_id IS NOT NULL AS scan, d.data FROM receipt_photos p
+    JOIN receipt_drafts d ON d.id = p.draft_id LEFT JOIN receipt_evidence e ON e.draft_id = p.draft_id WHERE p.draft_id = $1`, [expiring.id])).rows[0];
+  assert.deepEqual([kept.bytes, kept.scan, !!kept.data.items[0].evidence], [true, true, true]);
+  await modelControl('purge-photos', 'photos-purged');
+  const photos = await pool.query('SELECT base64 FROM receipt_photos');
+  assert.deepEqual(photos.rows.map(row => row.base64), ['', '']);
+  const { data } = (await pool.query('SELECT data FROM receipt_drafts WHERE id = $1', [expiring.id])).rows[0];
+  assert.equal(data.receipt.evidence, undefined);
+  assert.ok(data.items.every((item: { evidence?: unknown }) => item.evidence === undefined));
+  assert.equal((await pool.query('SELECT 1 FROM receipt_evidence')).rowCount, 0);
+});
+
 test('per-scan latency logs contain timings and outcome but no receipt details', async () => {
   const { id, saved } = await scannedDraft();
   await modelControl('recorded-evidence', 'recorded-evidence-ready');

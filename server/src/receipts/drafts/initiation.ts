@@ -85,7 +85,9 @@ export async function publishDraft(tx: Tx, id: string, userId: string, revision:
       frozenTaxBaseCents: bases.taxableBase,
       frozenDiscountBaseCents: bases.discountBase,
       frozenExtraBaseCents: bases.extraBase,
-      requestPayload: JSON.stringify(draft.data),
+      // Only direct creation compares this column. A copy of the draft here would
+      // outlive its photo and its group.
+      requestPayload: JSON.stringify({ draftId: id }),
     })
     .returning();
   await tx.insert(billShares).values(

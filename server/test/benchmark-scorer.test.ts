@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  aggregateScores, compareScores, scoreReceipt,
+  aggregateScores, compareScores, scoreReceipt, SCORED_FIELDS,
   type BenchmarkPrediction, type ReceiptLabel,
 } from "../benchmark/scorer.js";
 import { scanFailedPrediction } from "../benchmark/adapter.js";
 
 const allFields: BenchmarkPrediction["supportedFields"] = [
-  "merchant", "currency", "items", "items.description", "items.productCode",
+  "merchant", "currency", "items", "items.azureDescription", "items.productCode",
   "items.quantity", "items.unit", "items.unitPrice", "items.linePrice",
   "items.ownDiscount", "receiptDiscounts", "subtotal", "taxLines",
   "taxTotal", "taxMode", "charges", "rounding", "total", "taxability",
@@ -49,27 +49,27 @@ test("matching accepts reordering and reports an inserted item separately", () =
     { id: "two", description: "MILK", linePrice: 300, ownDiscount: 25 },
   ], taxability: [{ itemId: "one", taxable: false }, { itemId: "two", taxable: true }] };
   const reordered = prediction({ items: [
-    { description: "MILK", linePrice: 300, ownDiscount: 25, taxable: true },
-    { description: "BREAD", linePrice: 200, ownDiscount: 0, taxable: false },
+    { azureDescription: "MILK", linePrice: 300, ownDiscount: 25, taxable: true },
+    { azureDescription: "BREAD", linePrice: 200, ownDiscount: 0, taxable: false },
   ] });
   const perfect = scoreReceipt(label, reordered);
-  assert.equal(perfect.fields["items.description"].correct, 2);
+  assert.equal(perfect.fields["items.azureDescription"].correct, 2);
   assert.equal(perfect.fields["items.ownDiscount"].correct, 2);
   assert.equal(perfect.fields.taxability.correct, 2);
   assert.equal(perfect.fields["items.missing"].correct, 1);
   assert.equal(perfect.fields["items.extra"].correct, 1);
   const inserted = scoreReceipt(label, prediction({ items: [
-    reordered.items![0]!, { description: "UNRELATED", linePrice: 999, ownDiscount: 0 }, reordered.items![1]!,
+    reordered.items![0]!, { azureDescription: "UNRELATED", linePrice: 999, ownDiscount: 0 }, reordered.items![1]!,
   ] }));
-  assert.equal(inserted.fields["items.description"].correct, 2);
+  assert.equal(inserted.fields["items.azureDescription"].correct, 2);
   assert.equal(inserted.fields["items.extra"].correct, 0);
   assert.equal(inserted.fields["items.count"].correct, 0);
   assert.equal(inserted.fields["items.linePrice"].scored, 3);
   assert.equal(inserted.fields["items.linePrice"].correct, 2);
   const missing = scoreReceipt(label, prediction({ items: [reordered.items![0]!] }));
   assert.equal(missing.fields["items.missing"].correct, 0);
-  assert.equal(missing.fields["items.description"].correct, 1);
-  assert.equal(missing.fields["items.description"].scored, 2);
+  assert.equal(missing.fields["items.azureDescription"].correct, 1);
+  assert.equal(missing.fields["items.azureDescription"].scored, 2);
 });
 
 test("indexed taxability follows matched items, not ground-truth row positions", () => {
@@ -81,22 +81,31 @@ test("indexed taxability follows matched items, not ground-truth row positions",
     taxability: [{ itemId: "first", taxable: false }, { itemId: "second", taxable: true }],
   };
   const reversed = scoreReceipt(label, prediction({
-    items: [{ description: "SODA", linePrice: 350 }, { description: "ORANGE", linePrice: 200 }],
+    items: [{ azureDescription: "SODA", linePrice: 350 }, { azureDescription: "ORANGE", linePrice: 200 }],
     taxability: [true, false], // Parallel to prediction.items, not label.items.
   }));
   assert.deepEqual([reversed.fields.taxability.correct, reversed.fields.taxability.scored], [2, 2]);
   const missing = scoreReceipt(label, prediction({
-    items: [{ description: "SODA", linePrice: 350 }], taxability: [true],
+    items: [{ azureDescription: "SODA", linePrice: 350 }], taxability: [true],
   }));
   assert.deepEqual([missing.fields.taxability.correct, missing.fields.taxability.scored], [1, 2]);
 });
 
 test("unrelated items are not force paired on index or generated ID", () => {
   const score = scoreReceipt({ items: [{ id: "same-id", description: "ORANGE", linePrice: 200 }] },
-    prediction({ items: [{ description: "SOUP", linePrice: 400 }] }));
+    prediction({ items: [{ azureDescription: "SOUP", linePrice: 400 }] }));
   assert.equal(score.fields["items.missing"].correct, 0);
   assert.equal(score.fields["items.extra"].correct, 0);
-  assert.equal(score.fields["items.description"].scored, 2);
+  assert.equal(score.fields["items.azureDescription"].scored, 2);
+});
+
+test("a whole printed line helps match a row but is never scored as its name", () => {
+  const score = scoreReceipt({ items: [{ description: "MILK", linePrice: 200 }] },
+    prediction({ items: [{ description: "111 MILK 2.00 A", azureDescription: null, linePrice: 200 }] }));
+  assert.deepEqual(score.matching, { matched: 1, missing: 0, extra: 0 });
+  assert.deepEqual([score.fields["items.azureDescription"].correct, score.fields["items.azureDescription"].scored], [0, 1]);
+  assert.equal((SCORED_FIELDS as readonly string[]).includes("items.description"), false);
+  assert.equal("items.description" in score.fields, false);
 });
 
 test("unsupported fields, missing recordings and nullable collections are separate", () => {
@@ -139,10 +148,10 @@ test("missing recordings are incomplete, while a missing extracted value is simp
 test("removing a spurious predicted item improves accuracy without making the gate incomplete", () => {
   const label: ReceiptLabel = { items: [{ description: "MILK", linePrice: 100 }] };
   const baseline = aggregateScores([scoreReceipt(label, prediction({ items: [
-    { description: "MILK", linePrice: 100 }, { description: "SPURIOUS", linePrice: 999 },
+    { azureDescription: "MILK", linePrice: 100 }, { azureDescription: "SPURIOUS", linePrice: 999 },
   ] }))]);
   const candidate = aggregateScores([scoreReceipt(label, prediction({
-    items: [{ description: "MILK", linePrice: 100 }],
+    items: [{ azureDescription: "MILK", linePrice: 100 }],
   }))]);
   assert.equal(compareScores(baseline, candidate).status, "pass");
 });
@@ -152,10 +161,10 @@ test("a regression on one field fails despite aggregate gains; taxability gates 
     { id: "one", description: "BREAD", linePrice: 100 },
   ], taxability: [{ itemId: "one", taxable: false }] };
   const baseline = aggregateScores([scoreReceipt(label, prediction({
-    merchant: "WRONG", currency: "CAD", subtotal: null, total: null, items: [{ description: "BREAD", linePrice: 100, taxable: false }],
+    merchant: "WRONG", currency: "CAD", subtotal: null, total: null, items: [{ azureDescription: "BREAD", linePrice: 100, taxable: false }],
   }))]);
   const candidate = aggregateScores([scoreReceipt(label, prediction({
-    merchant: "SHOP", currency: "USD", subtotal: 100, total: 100, items: [{ description: "BREAD", linePrice: 100, taxable: true }],
+    merchant: "SHOP", currency: "USD", subtotal: 100, total: 100, items: [{ azureDescription: "BREAD", linePrice: 100, taxable: true }],
   }))]);
   const gate = compareScores(baseline, candidate);
   assert.equal(gate.status, "regression");
