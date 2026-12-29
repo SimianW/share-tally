@@ -115,8 +115,15 @@ async function newBillFromGroup(env) {
   await draftRow.getByRole('button', { name: 'Continue', exact: true }).click();
   await expect.poll(stream.captured).toBe(true);
   await expect(alice.getByRole('heading', { name: 'Continue your draft · Costco friends', exact: true })).toBeVisible();
+  // The cached group page shows New bill before its own stream connects. Wait for
+  // that stream, or the next hold can catch it instead of the new bill's.
+  const connected = () => alice.waitForResponse(`**/api/groups/${group.id}/events`);
+  const draftConnected = connected();
   stream.release();
+  await draftConnected;
+  const groupConnected = connected();
   await alice.goto(billsUrl);
+  await groupConnected;
   await expect(alice.getByRole('button', { name: 'New bill', exact: true })).toBeVisible();
 
   stream = await holdNextStream(alice, group.id);
