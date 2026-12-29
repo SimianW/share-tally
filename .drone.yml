@@ -1,6 +1,6 @@
 kind: pipeline
 type: docker
-name: share-tally
+name: share-tally-release
 
 # Socket access requires a trusted repository. Do not enable this pipeline for
 # untrusted pull_request events: check/publish steps control the CI host's Docker.

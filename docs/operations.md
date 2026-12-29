@@ -4,6 +4,8 @@
 
 See the [Drone configuration](../.drone.yml) for release steps, triggers and concurrency. Serial builds keep the browser gates from sharing the host and migrations and deploys from overlapping.
 
+If every step of a build has finished but Drone still lists the build as running, it holds back every later build. Cancel it in Drone. Without access to Drone, rename the pipeline in `.drone.yml`: the limit counts builds with the same pipeline name.
+
 Production deployment targets Railway Hobby, with `api` and `web` services in **US East Metal (Virginia)** and the database on **Neon AWS us-east-1**. [ADR-0022](adr/0022-host-on-railway-near-neon.md) records the decision.
 
 A release deploys only the commit at the head of `main`. Before changing Railway, [`deploy/deploy.sh`](../deploy/deploy.sh) reads `main` from GitHub. If `main` has moved on, it logs `Release superseded` and exits successfully without deploying anything. The newer commit's own release then deploys it. This also applies when an earlier build is restarted. If the newest commit fails its checks, its release does not run, and an older release that was still waiting is skipped as superseded. The previously deployed release keeps running.
