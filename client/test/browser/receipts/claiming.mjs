@@ -953,9 +953,32 @@ async function claimReceiptPhoto(env) {
     await alice.setViewportSize({ width: 390, height: 844 });
     const beforeBillUrl = alice.url();
     assert.notEqual(beforeBillUrl, `${base}#/bills/${located.id}`);
+    const photoRequest = `**/api/receipt-drafts/${draftId}/photo`;
+    await alice.route(photoRequest, (route) => route.fulfill({ status: 503 }));
     await alice.goto(`${base}#/bills/${located.id}`);
     await alice.getByRole("button", { name: "View Apples · $10.00", exact: true }).click();
     const sheet = claimSheet(alice);
+    await expect(sheet).toContainText("Photo unavailable or expired.");
+    await alice.getByRole("button", { name: "Close claim", exact: true }).click();
+    await alice.unroute(photoRequest);
+    // Opening an item again retries that failure. From here every item shares one download,
+    // including while it is still running and after the sheet that started it closes.
+    let downloads = 0;
+    const held = Promise.withResolvers();
+    await alice.route(photoRequest, async (route) => {
+      downloads++;
+      await held.promise;
+      await route.continue();
+    });
+    await alice.getByRole("button", { name: "View Apples · $10.00", exact: true }).click();
+    await expect.poll(() => downloads).toBe(1);
+    await alice.getByRole("button", { name: "Close claim", exact: true }).click();
+    await alice.getByRole("button", { name: "View Milk · $10.00", exact: true }).click();
+    await expect(claimSheet(alice, "Milk")).toContainText("Loading photo…");
+    held.resolve();
+    await expect(claimSheet(alice, "Milk").getByRole("button", { name: "View receipt photo", exact: true })).toBeVisible();
+    await alice.getByRole("button", { name: "Close claim", exact: true }).click();
+    await alice.getByRole("button", { name: "View Apples · $10.00", exact: true }).click();
     await expect(sheet.getByRole("img", { name: "Highlighted receipt line", exact: true })).toHaveAttribute("points", "30,100 180,100 180,140 30,140");
     await expect(sheet).toContainText("CLAIM AN ITEM · 1 OF 3");
     for (const name of ["Previous item", "Next item", "Close claim"]) {
@@ -1137,5 +1160,25 @@ async function claimReceiptPhoto(env) {
     await expect(panel).toBeVisible();
     await panel.getByRole("button", { name: "Next item", exact: true }).click();
     await expect(alice.getByRole("region", { name: "Milk", exact: true }).getByRole("button", { name: "View receipt photo", exact: true })).toBeVisible();
+    assert.equal(downloads, 1, "Every item and viewer shares one photo download");
+
+    // Losing the group drops the photo at once: after rejoining, the same page downloads it again.
+    const bob = await env.pageFor("bob-token", { width: 1440, height: 900 });
+    let bobDownloads = 0;
+    bob.on("request", (request) => { if (request.url().endsWith(`/receipt-drafts/${draftId}/photo`)) bobDownloads++; });
+    const bobSeesLine = async () => {
+      await bob.goto(`${base}#/bills/${located.id}`);
+      await bob.getByRole("button", { name: "View Apples · $10.00", exact: true }).click();
+      await expect(claimSheet(bob).getByRole("img", { name: "Highlighted receipt line", exact: true })).toBeVisible();
+    };
+    await bobSeesLine();
+    assert.equal(bobDownloads, 1);
+    await api(`/groups/${group.id}/members/${memberIds.Bob}`, "alice-token", "DELETE");
+    await expect(bob.getByText(`You were removed from ${group.name}`)).toBeVisible();
+    await expect(claimSheet(bob)).toHaveCount(0);
+    const invitation = await api(`/groups/${group.id}/invitation`);
+    await api("/groups/join", "bob-token", "POST", { token: invitation.path.split("/").at(-1) });
+    await bobSeesLine();
+    assert.equal(bobDownloads, 2, "A lost group's photo is not kept");
   }
 }

@@ -96,15 +96,22 @@ export function useReceiptApi() {
           version,
           ...item,
         }),
-      photo: async (id: string, signal: AbortSignal) => {
-        const token = await getToken();
-        const response = await fetch(`/api/receipt-drafts/${id}/photo`, {
-          signal,
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        if (!response.ok) throw new Error("Photo unavailable or expired.");
-        return response.blob();
-      },
+      // Every upload stores a new expiry, so one `expiresAt` names one photo and
+      // all items share its download, even one still running. A failed download
+      // is not kept, and the limit stops a stalled one from blocking every item.
+      photo: (id: string, expiresAt: string) => cache.fetchQuery({
+        queryKey: [`/receipt-drafts/${id}/photo`, expiresAt],
+        staleTime: Infinity,
+        queryFn: async ({ signal }) => {
+          const token = await getToken();
+          const response = await fetch(`/api/receipt-drafts/${id}/photo`, {
+            signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+            headers: { Authorization: `Bearer ${token}` },
+          });
+          if (!response.ok) throw new Error("Photo unavailable or expired.");
+          return response.blob();
+        },
+      }),
     };
   }, [getToken, cache, session]);
 }
