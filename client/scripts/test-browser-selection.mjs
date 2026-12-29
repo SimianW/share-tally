@@ -19,5 +19,7 @@ test('suite names select whole suites and scenario names narrow them', () => {
 });
 
 test('unknown names are reported instead of selecting nothing', () => {
+  for (const name of ['constructor', 'toString', '__proto__', 'hasOwnProperty'])
+    assert.deepEqual(selectScenarios(suites, [name]), { unknown: [name], scenarios: [] });
   assert.deepEqual(selectScenarios(suites, ['--all', 'reciepts']), { unknown: ['reciepts'], scenarios: [] });
 });

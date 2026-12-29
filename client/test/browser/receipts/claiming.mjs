@@ -1,9 +1,8 @@
 // Receipt scenarios: claiming. Each starts from its own group and records.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
-import { receiptEnvironment, receiptGroup, claimSheet, itemOption } from './fixtures.mjs';
+import { receiptEnvironment, receiptFriends, receiptGroup, claimSheet, itemOption } from './fixtures.mjs';
 import { serverRequire } from '../environment.mjs';
 
 export const scenarios = [
@@ -277,15 +276,6 @@ async function itemClaims(env) {
     ),
     false,
   );
-  await mkdir("/tmp/share-tally-receipt-smoke", { recursive: true });
-  await carol.screenshot({
-    path: "/tmp/share-tally-receipt-smoke/mobile.png",
-    fullPage: true,
-  });
-  await alice.screenshot({
-    path: "/tmp/share-tally-receipt-smoke/desktop.png",
-    fullPage: true,
-  });
 }
 
 // Portion choices for different group sizes, filters, overclaims and item navigation.
@@ -572,7 +562,7 @@ async function claimingConflicts(env) {
 // Per-person bars, over-allocation and per-item review while others claim and edit.
 async function claimReview(env) {
   const { api, pageFor, base, pool } = env;
-  const { group, memberIds, alice } = await receiptGroup(env);
+  const { group, ids: memberIds } = await receiptFriends(env);
 
   // #154: per-person bars, over-allocation and per-item review, seen by Carol while Bob claims
   // and Alice edits the bill elsewhere.
@@ -609,33 +599,11 @@ async function claimReview(env) {
   await claimAs("carol-token", [[oatMilk, 1, 4], [cheese, 1, 2]]);
   await claimAs("bob-token", [[bread, 1, 3]]);
   const reviewer = await pageFor("carol-token", { width: 1280, height: 1000 });
-  await mkdir("/tmp/share-tally-receipt-smoke", { recursive: true });
-  // Key states for design review, on desktop and then on a 390×844 phone.
-  // List states scroll the row in question into view first. Each capture waits until the sheet's
-  // entry animation and the bars' springs have stopped: nothing on them is animating, and their
-  // positions and opacity hold still across two frames.
-  const settle = () => expect.poll(() => reviewer.evaluate(async () => {
-    const moving = ".claim-bar, .claim-meter, .receipt-sheet-content";
-    const snapshot = () => JSON.stringify([...document.querySelectorAll(`.claim-bar [data-segment], ${moving}`)]
-      .map((element) => { const box = element.getBoundingClientRect(); return [box.x, box.width, getComputedStyle(element).opacity]; }));
-    const before = snapshot();
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    const animating = document.getAnimations().some((animation) => animation.playState === "running" &&
-      animation.effect?.target instanceof Element && animation.effect.target.closest(moving));
-    return !animating && snapshot() === before;
-  })).toBe(true);
-  const reviewShot = async (name, subject) => {
-    await subject?.scrollIntoViewIfNeeded();
-    await settle();
-    await reviewer.screenshot({ path: `/tmp/share-tally-receipt-smoke/claim-review-${name}-desktop.png` });
-    const subjectName = await subject?.getAttribute("aria-label");
+  const checkPhoneLayout = async name => {
     await reviewer.setViewportSize({ width: 390, height: 844 });
     // Wait for the media-query subscription to replace the desktop table.
     await expect(reviewer.getByRole("table", { name: "Items & claims" })).toHaveCount(0);
     assert.equal(await reviewer.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, `${name} fits a phone`);
-    if (subjectName) await reviewer.getByRole("button", { name: new RegExp(`^View ${subjectName} ·`) }).evaluate((element) => element.scrollIntoView({ block: "center" }));
-    await settle();
-    await reviewer.screenshot({ path: `/tmp/share-tally-receipt-smoke/claim-review-${name}-mobile.png` });
     await reviewer.setViewportSize({ width: 1280, height: 1000 });
   };
   await reviewer.goto(`${base}#/bills/${reviewBill.id}`);
@@ -662,9 +630,7 @@ async function claimReview(env) {
   await expect(bobChip).toContainText("Bob · 1/2+1/6");
   await expect(bobChip).toHaveClass(/is-lit/);
   await expect(sheetBar("Bread").locator(`[data-flash="${memberIds.Bob}"]`)).toHaveCount(1);
-  // Captured once Bob's segment reaches its new width, normally well within the highlight's 1.2 s.
   await expect.poll(async () => (await segmentGeometry("Bread", memberIds.Bob))?.share).toBeCloseTo(1 / 2, 2);
-  await reviewer.screenshot({ path: "/tmp/share-tally-receipt-smoke/claim-review-live-change-desktop.png" });
   await expect(reviewSheet("Bread").locator(".claim-legend")).toContainText("You · 1/4");
   await expect(itemOption(reviewer, "1/4 · $1.50", "Bread")).toHaveAttribute("aria-pressed", "true");
   // The highlight lasts about a second, then the legend settles.
@@ -681,7 +647,7 @@ async function claimReview(env) {
     .map((segment) => getComputedStyle(segment).boxShadow.includes("-2px")));
   assert.deepEqual(separators, [true, false], "only the segment before Carol's has a separator");
   await expect(reviewSheet("Bread").locator(".claim-legend")).not.toContainText("Free");
-  await reviewShot("full");
+  await checkPhoneLayout("full");
 
   // Over-allocated before saving: the overflow runs red past where the item ends.
   await claimAs("bob-token", [[bread, 5, 6]]);
@@ -696,7 +662,7 @@ async function claimReview(env) {
     return (edge.left + edge.width / 2 - track.left) / track.width;
   })).toBeCloseTo(12 / 13, 2);
   await expect(reviewSheet("Bread").locator(".claim-sheet-footer")).toContainText("Resolve this item to unlock Confirm");
-  await reviewShot("over-sheet");
+  await checkPhoneLayout("over-sheet");
   await reviewSheet("Bread").getByRole("button", { name: "Close claim", exact: true }).click();
   await expect(reviewRow("Bread")).toContainText("Over by 1/12");
   await expect(reviewer.getByRole("button", { name: "View Bread · $6.00", exact: true })).toHaveAccessibleDescription(/Over by 1\/12/);
@@ -726,9 +692,8 @@ async function claimReview(env) {
   await expect(reviewer.locator(".claim-footer-error")).toHaveText("Not saved. Someone just updated Eggs — only 1/3 left. Your picks are kept.");
   await expect(reviewRow("Eggs")).toContainText("Over by 1/6");
   await expect(reviewRow("Eggs")).toContainText("Someone just updated this");
-  await expect(reviewRow("Eggs")).toContainText("Over by 1/6");
   await expect(reviewConfirm).toBeDisabled();
-  await reviewShot("save-conflict", reviewRow("Eggs"));
+  await checkPhoneLayout("save-conflict");
   await overChip.click();
   const conflictNotice = reviewSheet("Eggs").locator(".claim-notice.is-over");
   await expect(conflictNotice).toContainText("Someone just updated this item — only 1/3 left");
@@ -753,7 +718,7 @@ async function claimReview(env) {
   await expect(reviewer.getByRole("button", { name: "View Oat milk · $11.23", exact: true })).toHaveAccessibleDescription(/Price \$8\.98 → \$11\.23/);
   await expect(reviewer.getByRole("button", { name: "View Syrup · $5.00", exact: true })).toHaveAccessibleDescription(/\bNew\b/);
   await expect(removedRow.getByRole("button", { name: "Got it", exact: true })).toHaveAccessibleDescription(/Removed — your 1\/2 \(\$3\.00\) was dropped/);
-  await reviewShot("attention", reviewRow("Oat milk"));
+  await checkPhoneLayout("attention");
   // The chip opens the first item needing review, in list order.
   await reviewChip(3).click();
   const priceNotice = reviewSheet("Oat milk").locator(".claim-notice.is-review");
@@ -761,7 +726,7 @@ async function claimReview(env) {
   await expect(priceNotice).toContainText("Your 1/4 is now $2.81 (was $2.25)");
   const reviewFooter = (name) => reviewSheet(name).locator(".claim-sheet-footer");
   await expect(reviewFooter("Oat milk")).toContainText("Confirm is locked: 2 other items need you");
-  await reviewShot("changed-sheet");
+  await checkPhoneLayout("changed-sheet");
   // Next to review goes to the removed cheese, which has no sheet: its row takes focus.
   await reviewFooter("Oat milk").getByRole("button", { name: "Next to review", exact: true }).click();
   await expect(reviewSheet("Oat milk")).toBeHidden();

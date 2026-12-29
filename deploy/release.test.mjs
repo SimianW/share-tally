@@ -175,14 +175,6 @@ async function releaseFixture(t, {
   }
 }
 
-test('deploys the commit-tagged API image and waits for it to become active', async (t) => {
-  const release = await releaseFixture(t)
-  const result = await release.run()
-  assert.equal(result.code, 0, result.output)
-  assert.deepEqual(release.violations, [])
-  assert.equal(release.active.get('api-service'), `ghcr.io/simianw/share-tally-api:${release.sha}`)
-})
-
 test('the default deployment deadline leaves 900 seconds per service for migration, health checks and pulls', async (t) => {
   const release = await releaseFixture(t)
   const result = await release.run({ RAILWAY_DEPLOYMENT_TIMEOUT_MS: undefined })
@@ -197,6 +189,7 @@ test('activates the matching web image only after the API deployment succeeds', 
   assert.equal(result.code, 0, result.output)
   assert.equal(release.webBeforeApiSuccess, false)
   assert.deepEqual(release.violations, [])
+  assert.equal(release.active.get('api-service'), `ghcr.io/simianw/share-tally-api:${release.sha}`)
   assert.equal(release.active.get('web-service'), `ghcr.io/simianw/share-tally-web:${release.sha}`)
 })
 

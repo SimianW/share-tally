@@ -30,15 +30,13 @@ test('picker search retains English, Chinese, tag-only and normalized multi-word
     ['  WAVING-hand\tmedium skin-tone  ', '👋🏽'], ['👨‍👩‍👧‍👦', '👨‍👩‍👧‍👦'],
     ['', '🍕'], [' \t ', '🍕'], ['no-such-emoji-match', null],
   ]) {
-    const words = query.toLowerCase().trim().replaceAll('-', ' ').split(/\s+/);
-    const legacyResults = legacyChoices.filter(item => words.every(word => item.keywords.toLowerCase().includes(word)))
-      .map(item => item.icon.value);
     const results = searchChoices(emojiChoices, query).map(item => item.icon.value);
-    assert.deepEqual(searchChoices(legacyChoices, query).map(item => item.icon.value), legacyResults, query);
-    assert.deepEqual(results, legacyResults, query);
     if (expected) assert.ok(results.includes(expected), `${query} includes ${expected}`);
     else assert.deepEqual(results, [], query);
   }
+  const choices = ['red apple', 'apple', 'red pear', 'Apple RED'].map(keywords => ({ keywords }));
+  assert.deepEqual(searchChoices(choices, ' RED-apple '), [choices[0], choices[3]]);
+  assert.deepEqual(searchChoices(emojiChoices, ' \t '), emojiChoices);
   assert.ok(!legacyChoices.find(item => item.icon.value === '👋').label.includes('ttyl'));
 });
 

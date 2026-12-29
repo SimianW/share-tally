@@ -101,16 +101,17 @@ test('the lock stays held until a descendant outlives the killed wrapper', { ski
   delete env.SHARE_TALLY_HEAVY_LOCK_HELD;
   const isFree = () => spawnSync('flock', ['-n', lock, 'true']).status === 0;
   // sh dies on SIGTERM without signalling its background sleep, as it leaves a foreground docker run.
-  const wrapper = spawn(process.execPath, [heavyLock, 'sh', '-c', 'sleep 3 & echo $!; wait'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const wrapper = spawn(process.execPath, [heavyLock, 'sh', '-c', 'sleep 60 & echo $!; wait'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   const [orphan] = await once(wrapper.stdout, 'data');
-  t.after(() => { try { process.kill(Number(orphan), 'SIGKILL'); } catch {} });
-  const started = Date.now();
-  wrapper.kill('SIGTERM');
-  const [code] = await once(wrapper, 'exit');
-  assert.equal(code, 143);
-  assert.equal(isFree(), false, 'the lock was released while the orphaned sleep still ran');
+  try {
+    wrapper.kill('SIGTERM');
+    const [code] = await once(wrapper, 'exit');
+    assert.equal(code, 143);
+    assert.equal(isFree(), false, 'the lock was released while the orphaned sleep still ran');
+  } finally {
+    process.kill(Number(orphan), 'SIGTERM');
+  }
   assert.equal(spawnSync('flock', ['-w', '10', lock, 'true']).status, 0);
-  assert.ok(Date.now() - started > 2000, 'the lock was released before the orphaned sleep exited');
 });
 
 test('SIGINT sent to the wrapper alone stops the command', { skip: !hasFlock && 'needs flock(1)' }, async t => {

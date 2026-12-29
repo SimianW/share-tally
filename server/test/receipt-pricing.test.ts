@@ -30,18 +30,6 @@ const receipt = (
     tax: null,
   })),
 });
-test("positive tax without a derived taxable positive-net item has an initiation error", () => {
-  const data: ReceiptDraftData = {
-    title: "Groceries", purchaseDate: "2026-01-01", timeZone: "America/Toronto",
-    notes: "", totalCents: 1125, participantIds: [], mode: "items",
-    receipt: { subtotalCents: 1000, taxCents: 125, discountCents: 0, extraCents: 0, pricesIncludeTax: false },
-    items: [{ id: crypto.randomUUID(), name: "Bread", originalText: "", quantity: "1",
-      amountCents: 1000, discountCents: 0, finalCents: 1000, taxable: false, manualFinal: false }],
-  };
-  assert.equal(unassignedReceiptTaxMessage(data),
-    "Receipt tax $1.25 isn't assigned to any item. Mark the taxable items or set final costs manually.");
-});
-
 test("tax assignment rule distinguishes manual finals, inclusive or zero tax, and positive taxable net", () => {
   const receipt = { subtotalCents: 2000, taxCents: 125, discountCents: 0, extraCents: 0, pricesIncludeTax: false };
   const item = (taxable: boolean | null, manualFinal = false) => ({
@@ -55,6 +43,7 @@ test("tax assignment rule distinguishes manual finals, inclusive or zero tax, an
   };
   const message = "Receipt tax $1.25 isn't assigned to any item. Mark the taxable items or set final costs manually.";
   const examples: [string, ReceiptDraftData, string | null][] = [
+    ["only exempt items", { ...data, totalCents: 1125, receipt: { ...receipt, subtotalCents: 1000 } }, message],
     ["all manual finals", { ...data, items: [item(false, true)] }, null],
     ["tax already included", { ...data, receipt: { ...receipt, pricesIncludeTax: true } }, null],
     ["zero receipt tax", { ...data, receipt: { ...receipt, taxCents: 0 } }, null],

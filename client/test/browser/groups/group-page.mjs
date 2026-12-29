@@ -3,7 +3,6 @@
 // mobile ledger explanations. Each check builds its own groups.
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 
 const date = '2026-09-24';
@@ -335,9 +334,10 @@ async function checkGroupPage(pageFor, base, api) {
       assert.ok(action, `${token} owns ${title} in Home attention`);
       assert.equal(labels[action.kind]?.[action.mode], label);
       await expect(home.getByRole('link', { name: new RegExp(`${label}.*${title.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) })).toBeVisible();
-      await memberPage.goto(route);
+    }
+    await memberPage.goto(route);
+    for (const [, title, label] of expected) {
       await expect(billLink(memberPage.getByRole('region', { name: 'Open bills', exact: true }), title)).toContainText(label);
-      await memberPage.goto(base);
     }
     assert.equal(actions.some(action => action.billId === canceled.id), false, 'canceled bill is not a to-do');
     if (token !== 'alice-token') await memberPage.context().close();
@@ -430,9 +430,8 @@ async function checkGroupPage(pageFor, base, api) {
   await expect(carolDash).not.toContainText('Bob pays you $12.50');
   await carol.context().close();
 
-  // Capture history-expanded views in separate identity contexts at both widths.
-  await mkdir('/tmp/st-pr-98', { recursive: true });
-  for (const [name, token] of [['alice', 'alice-token'], ['carol', 'carol-token']]) {
+  // Check expanded history for each member at both widths.
+  for (const token of ['alice-token', 'carol-token']) {
     for (const [device, viewport] of [
       ['desktop', { width: 1280, height: 900 }], ['mobile', { width: 390, height: 844 }],
     ]) {
@@ -464,14 +463,6 @@ async function checkGroupPage(pageFor, base, api) {
       await pageHistory.getByRole('button', { name: `Show all ${latest.length}` }).click();
       await expectHistory(pageHistory, { hrefs: latest, canceled: 4, revealed: true, expanded: true });
       await sectionOrder(page);
-      await page.mouse.move(0, 0);
-      await page.evaluate(async () => {
-        await document.fonts.ready;
-        document.activeElement?.blur();
-        window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
-        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-      });
-      await page.screenshot({ path: `/tmp/st-pr-98/group-${name}-history-${device}.png`, fullPage: true, animations: 'disabled' });
       await page.context().close();
     }
   }
@@ -758,12 +749,10 @@ async function checkTransferTrace(pageFor, base, api) {
   await expect(trace).toContainText('Bob pays Carol $80.71. Highlighted rows are the bills and repayments directly between them.');
   await expect(sum).toHaveText('Between them directly: $60.79 + $19.92 passed along = $80.71. '
     + 'You owed Carol $19.92. Bob owes you more than that, so Bob pays it to Carol directly — one fewer transfer.');
-  await mkdir('/tmp/st-174', { recursive: true });
   for (const colorScheme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme });
     await expect.poll(() => page.evaluate(() => document.documentElement.dataset.scheme)).toBe(colorScheme);
     await away();
-    await ui.audit.screenshot({ path: `/tmp/st-174/transfer-trace-${colorScheme}.png`, animations: 'disabled' });
   }
   await page.emulateMedia({ colorScheme: 'light' });
 
@@ -905,8 +894,6 @@ async function checkLongLedger(pageFor, base, api) {
   const directRows = table.getByRole('rowheader', { name: /, directly between them$/ });
   await toggle.click();
   await expect(table).toBeVisible();
-  await mkdir('/tmp/st-175', { recursive: true });
-  await trace.screenshot({ path: '/tmp/st-175/long.png', animations: 'disabled' });
 
   async function expectRecent() {
     await expect(earlier).toBeVisible();
@@ -1006,8 +993,6 @@ async function checkWideLedger(pageFor, base, api) {
   await trace.getByRole('button', { name: 'How the numbers add up' }).click();
   const table = ledgerTable(audit);
   await expect(table).toBeVisible();
-  await mkdir('/tmp/st-175', { recursive: true });
-  await trace.screenshot({ path: '/tmp/st-175/wide.png', animations: 'disabled' });
   const scroll = trace.getByRole('region', { name: 'Ledger table', exact: true });
   await expect(scroll).toBeVisible();
   await expect(scroll).toHaveAttribute('tabindex', '0');
@@ -1073,7 +1058,6 @@ async function checkWideLedger(pageFor, base, api) {
   assert.ok(last && last.x >= viewport.left - 1 && last.x + last.width <= viewport.right + 1,
     'the last member header is visible at maximum scroll');
   await footerRule(true);
-  await trace.screenshot({ path: '/tmp/st-175/wide.png', animations: 'disabled' });
   await page.context().close();
 }
 
