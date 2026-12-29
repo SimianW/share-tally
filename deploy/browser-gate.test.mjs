@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, rm, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
 const skippableScript = fileURLToPath(new URL('./browser-gate-skippable.sh', import.meta.url))
+const passedScript = fileURLToPath(new URL('./browser-gate-passed.sh', import.meta.url))
 const gitIdentity = ['-c', 'user.name=Gate test', '-c', 'user.email=gate@example.invalid']
 
 function git(cwd, ...args) {
@@ -33,15 +34,22 @@ async function branchClone(t, { branch = 'feature', cloneArgs = [] } = {}) {
   const clone = join(root, 'clone')
   execFileSync('git', ['clone', '-q', ...cloneArgs, `file://${remote}`, clone])
   git(clone, 'switch', '-q', '-c', branch)
-  return { remote, clone }
+  const passes = join(root, 'passes')
+  await mkdir(passes)
+  return { remote, clone, passes }
 }
 
-function decide(clone, branch = 'feature') {
-  const result = spawnSync('sh', [skippableScript], {
+// An omitted `passes` leaves BROWSER_GATE_PASSES unset, whatever this process inherited.
+function runScript(script, clone, branch, passes) {
+  return spawnSync('sh', [script], {
     cwd: clone,
-    env: { ...process.env, DRONE_BRANCH: branch },
+    env: { ...process.env, DRONE_BRANCH: branch, BROWSER_GATE_PASSES: passes },
     encoding: 'utf8',
   })
+}
+
+function decide(clone, branch = 'feature', passes) {
+  const result = runScript(skippableScript, clone, branch, passes)
   // Git's own errors may precede the decision; the reason is the last line.
   return { decision: result.status === 0 ? 'skip' : 'run', reason: result.stderr.trim().split('\n').at(-1) }
 }
@@ -70,10 +78,98 @@ test('moving a documentation file into the client runs the browser gate', async 
   assert.equal(decide(clone).decision, 'run')
 })
 
-test('main always runs the browser gate, even for documentation', async (t) => {
-  const { remote } = await branchClone(t)
-  await commitFiles(remote, ['docs/operations.md'])
-  assert.deepEqual(decide(remote, 'main'), { decision: 'run', reason: 'Browser gate runs: main always runs it.' })
+function recordPass(clone, passes) {
+  const result = runScript(passedScript, clone, 'feature', passes)
+  assert.equal(result.status, 0, result.stderr)
+  return result.stderr
+}
+
+function mergeFeature(clone) {
+  git(clone, 'switch', '-q', 'main')
+  git(clone, 'pull', '-q', '--ff-only')
+  git(clone, 'merge', '-q', '--no-ff', '-m', 'Merge feature', 'feature')
+}
+
+function treeOf(clone) {
+  return git(clone, 'rev-parse', 'HEAD^{tree}')
+}
+
+test('main without a recorded pass runs the browser gate, even for documentation', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  await commitFiles(clone, ['docs/operations.md'])
+  mergeFeature(clone)
+  assert.deepEqual(decide(clone, 'main', passes), {
+    decision: 'run',
+    reason: `Browser gate runs: no recorded pass for tree ${treeOf(clone)}.`,
+  })
+})
+
+test('main skips the browser gate after merging an up-to-date branch that passed it', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  await commitFiles(clone, ['client/src/main.ts'])
+  recordPass(clone, passes)
+  mergeFeature(clone)
+  assert.deepEqual(decide(clone, 'main', passes), {
+    decision: 'skip',
+    reason: `BROWSER GATE SKIPPED: tree ${treeOf(clone)} already passed it.`,
+  })
+})
+
+test('main runs the browser gate when it moved on before merging a branch that passed it', async (t) => {
+  const { remote, clone, passes } = await branchClone(t)
+  await commitFiles(clone, ['client/src/main.ts'])
+  recordPass(clone, passes)
+  await commitFiles(remote, ['server/src/index.ts'])
+  mergeFeature(clone)
+  assert.deepEqual(decide(clone, 'main', passes), {
+    decision: 'run',
+    reason: `Browser gate runs: no recorded pass for tree ${treeOf(clone)}.`,
+  })
+})
+
+test('main stops trusting a recorded pass after 30 days', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  await commitFiles(clone, ['client/src/main.ts'])
+  recordPass(clone, passes)
+  mergeFeature(clone)
+  const passedDaysAgo = async (days) => {
+    const time = new Date(Date.now() - days * 24 * 60 * 60 * 1000)
+    await utimes(join(passes, treeOf(clone)), time, time)
+  }
+  await passedDaysAgo(29)
+  assert.equal(decide(clone, 'main', passes).decision, 'skip')
+  await passedDaysAgo(31)
+  assert.deepEqual(decide(clone, 'main', passes), {
+    decision: 'run',
+    reason: `Browser gate runs: the recorded pass for tree ${treeOf(clone)} has expired.`,
+  })
+})
+
+test('main without BROWSER_GATE_PASSES runs the browser gate', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  await commitFiles(clone, ['client/src/main.ts'])
+  recordPass(clone, passes)
+  mergeFeature(clone)
+  assert.deepEqual(decide(clone, 'main'), { decision: 'run', reason: 'Browser gate runs: BROWSER_GATE_PASSES is not set.' })
+})
+
+test('main with an unreadable source tree runs the browser gate', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  recordPass(clone, passes)
+  git(clone, 'switch', '-q', '--orphan', 'no-commits')
+  assert.deepEqual(decide(clone, 'main', passes), { decision: 'run', reason: 'Browser gate runs: could not read the source tree.' })
+})
+
+test('a branch whose source already passed still runs the browser gate', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  await commitFiles(clone, ['client/src/main.ts'])
+  recordPass(clone, passes)
+  assert.equal(decide(clone, 'feature', passes).decision, 'run')
+})
+
+test('a pass that cannot be recorded warns without failing the build', async (t) => {
+  const { clone, passes } = await branchClone(t)
+  assert.match(recordPass(clone, join(passes, 'missing')), /WARNING: could not record the browser gate pass/)
 })
 
 test('main under a full ref name runs the browser gate, even for documentation', async (t) => {
