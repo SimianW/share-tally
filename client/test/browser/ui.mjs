@@ -20,7 +20,7 @@ export function groupSwitcher(page) {
   return page.locator('#main-content').getByRole('heading', { level: 2 }).getByRole('button');
 }
 export async function openGroupSwitcher(page) {
-  // The heading remounts once the group loads, which closes a switcher opened before that.
+  // Start from a loaded group page. The navigation scenario covers opening it during loading.
   await expect(groupNet(page)).toBeVisible();
   const trigger = groupSwitcher(page);
   if (await trigger.getAttribute('aria-expanded') !== 'true') await trigger.click();
