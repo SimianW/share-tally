@@ -2649,6 +2649,31 @@ test('recorded Azure evidence follows the scanned draft and expires with its pho
   }
 });
 
+test('an initiated bill stores no copy of its receipt text, and repeated requests behave as before', async () => {
+  const { group, id, saved } = await scannedDraft();
+  await modelControl('recorded-evidence', 'recorded-evidence-ready');
+  let scanned;
+  try {
+    await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }));
+    scanned = await awaitModelDraft(id);
+  } finally {
+    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
+  }
+  const { originalText, evidence } = scanned.data.items[0];
+  assert.ok(originalText && evidence.content);
+  const initialize = () => api(`/receipt-drafts/${id}/initialize`, 'alice-token', 'POST', { revision: scanned.revision });
+  const { bill } = await json(await initialize());
+  const stored = (await pool.query('SELECT request_payload FROM bills WHERE id = $1', [bill.id])).rows[0].request_payload;
+  assert.deepEqual(JSON.parse(stored), { draftId: id });
+  assert.deepEqual((await json(await initialize())).bill, bill);
+  // The draft's ID is the bill's request ID, so direct creation still cannot reuse it.
+  await json(await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
+    requestId: id, title: bill.title, purchaseDate: bill.purchaseDate, timeZone: 'America/Toronto', notes: '',
+    totalCents: bill.totalCents, participantIds: scanned.data.participantIds,
+  }), 409);
+  assert.equal((await pool.query('SELECT count(*)::int AS n FROM bills')).rows[0].n, 1);
+});
+
 test('per-scan latency logs contain timings and outcome but no receipt details', async () => {
   const { id, saved } = await scannedDraft();
   await modelControl('recorded-evidence', 'recorded-evidence-ready');
