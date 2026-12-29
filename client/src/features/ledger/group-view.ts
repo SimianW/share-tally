@@ -1,11 +1,11 @@
 import { memberName } from "../../shared/member-name.ts";
-import type { Bill } from "@share-tally/domain/contracts/bills";
+import type { ListedBill } from "@share-tally/domain/contracts/bills";
 import type { GroupLedger, Summary } from "@share-tally/domain/contracts/ledger";
 import type { Repayment } from "@share-tally/domain/contracts/repayments";
 import type { GroupDetail } from '../groups/api';
 
 export type GroupPageData = {
-  bills: Bill[];
+  bills: ListedBill[];
   summary: Summary;
   ledger: GroupLedger;
   repayments: Repayment[];
@@ -13,8 +13,8 @@ export type GroupPageData = {
 };
 
 type BillTodo = 'Enter your share' | 'Confirm your share' | 'Claim your items' | 'Confirm your items';
-type Participant = Bill['participants'][number];
-export type OpenBill = { bill: Bill; todo: BillTodo | null; waitingFor: (Participant & { name: string })[] };
+type Participant = ListedBill['participants'][number];
+export type OpenBill = { bill: ListedBill; todo: BillTodo | null; waitingFor: (Participant & { name: string })[] };
 export type DashboardRow = {
   member: Pick<GroupDetail['members'][number], 'id' | 'displayName' | 'username' | 'imageUrl' | 'fallbackImageUrl'>;
   suggestion: { direction: 'pay' | 'receive'; amountCents: number } | null;
@@ -22,7 +22,7 @@ export type DashboardRow = {
   outgoing: Repayment[];
 };
 
-function todoFor(bill: Bill): BillTodo | null {
+function todoFor(bill: ListedBill): BillTodo | null {
   // Keep this predicate aligned with server/src/attention.ts, including a zero
   // share being submitted, not missing. Item claims use the same share snapshot.
   const mine = bill.participants.find(participant => participant.isCurrentUser);
@@ -49,7 +49,7 @@ export function groupView(data: GroupPageData) {
   const currentSuggestions = data.ledger.suggestions.filter(suggestion =>
     currentIds.has(suggestion.fromUserId) && currentIds.has(suggestion.toUserId));
   const open: OpenBill[] = [];
-  const history: Bill[] = [];
+  const history: ListedBill[] = [];
   for (const bill of data.bills) {
     if (bill.completedAt !== null || bill.canceledAt !== null) history.push(bill);
     else open.push({

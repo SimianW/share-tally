@@ -31,6 +31,11 @@ export async function refreshFinancialQueries(client: QueryClient, signal?: Abor
   signal?.throwIfAborted();
 }
 
+// Receipt photo keys do not name their group, so losing any group drops them all.
+export function belongsToGroup(key: string, group: string) {
+  return key === `/groups/${group}` || key.startsWith(`/groups/${group}/`) || key.startsWith('/receipt-drafts/');
+}
+
 export function hideProtectedQueries(client: QueryClient, path: string, error: Error) {
   const group = path.match(/^\/groups\/([^/]+)/)?.[1];
   const all = 'status' in error && error.status === 401;
@@ -39,7 +44,7 @@ export function hideProtectedQueries(client: QueryClient, path: string, error: E
   if (!all && knownGroup) client.setQueryData(['/groups'], { groups: listing!.groups.filter(item => item.id !== group) });
   const affected = client.getQueryCache().findAll().filter(query => {
     const key = String(query.queryKey[0]);
-    return all || key === path || (group && (key === `/groups/${group}` || key.startsWith(`/groups/${group}/`)));
+    return all || key === path || (group && belongsToGroup(key, group));
   });
   for (const query of affected) {
     void client.cancelQueries({ queryKey: query.queryKey, exact: true }, { revert: false });

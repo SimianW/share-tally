@@ -2,12 +2,14 @@ FROM public.ecr.aws/docker/library/node:24-bookworm-slim AS node-base
 RUN npm install --global pnpm@12.3.4
 WORKDIR /app
 
-FROM node-base AS server-build
+FROM node-base AS server-deps
 WORKDIR /app/server
 COPY packages/domain/ /app/packages/domain/
 COPY scripts/build-domain.mjs /app/scripts/build-domain.mjs
 COPY server/package.json server/pnpm-lock.yaml server/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
+
+FROM server-deps AS server-build
 COPY server/ ./
 # The test script queues on the host-wide heavy-check lock.
 COPY scripts/heavy-lock.mjs /app/scripts/heavy-lock.mjs
@@ -46,7 +48,13 @@ FROM client-lint AS browser-checks
 # The infrastructure tests inspect containers with the Docker CLI (static binary).
 # Pinned by digest: this binary runs with the deployment host's Docker socket.
 COPY --from=public.ecr.aws/docker/library/docker:27-cli@sha256:851f91d241214e7c6db86513b270d58776379aacc5eb9c4a87e5b47115e3065c /usr/local/bin/docker /usr/local/bin/docker
-COPY --from=server-build /app/server/ /app/server/
+# The browser harness runs the test API via tsx. Keep benchmark data in server-build for checks.
+COPY --from=server-deps /app/server/node_modules /app/server/node_modules
+COPY server/package.json server/tsconfig.json /app/server/
+COPY server/src/ /app/server/src/
+COPY server/drizzle/ /app/server/drizzle/
+COPY server/test/server-process.ts /app/server/test/
+COPY server/test/fixtures/azure-receipt/ /app/server/test/fixtures/azure-receipt/
 
 FROM server-build AS server-production-deps
 RUN pnpm prune --prod

@@ -57,8 +57,27 @@ test('a passing gate runs nested heavy checks under its lock without waiting', a
   const { status, output } = await runGate(t, { check: nested, browserCheck: nested });
   assert.equal(status, 0, output);
   assert.equal(output.match(/nested ran/g)?.length, 2, output);
-  assert.doesNotMatch(output, /waiting for/);
+  assert.doesNotMatch(output, /waiting for|acquired/);
   assert.match(output, /Gate passed\./);
+});
+
+test('a queued check reports how long it waited, then runs', { skip: !hasFlock && 'needs flock(1)' }, async t => {
+  const lock = join(await temporaryDirectory(t), 'lock');
+  const env = { ...process.env, SHARE_TALLY_HEAVY_LOCK: lock };
+  delete env.SHARE_TALLY_HEAVY_LOCK_HELD;
+  const holder = spawn('flock', [lock, 'sh', '-c', 'echo held; cat'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => holder.stdin.end());
+  await once(holder.stdout, 'data');
+  const queued = spawn(process.execPath, [heavyLock, 'sh', '-c', 'echo ran >&2'], { env, stdio: ['ignore', 'inherit', 'pipe'] });
+  let output = '';
+  queued.stderr.setEncoding('utf8').on('data', chunk => { output += chunk; });
+  await once(queued.stderr, 'data');
+  assert.match(output, /^heavy-lock: waiting for/);
+  assert.doesNotMatch(output, /acquired|ran/);
+  holder.stdin.end();
+  const [code] = await once(queued, 'close');
+  assert.equal(code, 0, output);
+  assert.match(output, /\nheavy-lock: acquired .* after waiting \d+\.\d s\.\nran\n$/);
 });
 
 test('without flock the gate runs once without the lock', async t => {

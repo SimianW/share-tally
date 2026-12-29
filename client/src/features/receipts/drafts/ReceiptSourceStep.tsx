@@ -137,7 +137,7 @@ function ItemSource({
         {draft.photo && (
           <ReceiptPhoto
             id={draft.id}
-            version={draft.revision}
+            version={draft.photo.expiresAt}
             localPhoto={draft.pendingPhoto ?? undefined}
             expired={draft.photo.expired}
           />

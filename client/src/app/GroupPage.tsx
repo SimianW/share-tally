@@ -5,7 +5,7 @@ import { Eye, EyeOff } from 'lucide-react';
 import { AnimatedMoney } from '../shared/ui/AnimatedMoney';
 import { GroupBalances } from '../features/ledger/GroupBalances';
 import { money } from "../shared/money";
-import { type Bill } from "@share-tally/domain/contracts/bills";
+import { type ListedBill } from "@share-tally/domain/contracts/bills";
 import { type BillApi } from "../features/bills/api";
 import { type RepaymentPrefill } from "@share-tally/domain/contracts/repayments";
 import { groupView, type DashboardRow, type GroupPageData, type GroupView, type OpenBill } from '../features/ledger/group-view';
@@ -135,7 +135,7 @@ function History({ view }: { view: GroupView }) {
   </section>;
 }
 
-function GroupBill({ bill, view, entry }: { bill: Bill; view: GroupView; entry?: OpenBill }) {
+function GroupBill({ bill, view, entry }: { bill: ListedBill; view: GroupView; entry?: OpenBill }) {
   const initiator = view.name(bill.initiatorId);
   return <a href={routes.bill(bill.id)} className={`group-bill${entry?.todo ? ' group-bill-todo' : ''}${bill.canceledAt ? ' group-bill-canceled' : ''}`}>
     <span className="group-bill-icon" aria-hidden="true"><Icon name="basket" /></span>
