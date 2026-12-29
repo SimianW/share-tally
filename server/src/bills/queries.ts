@@ -18,6 +18,7 @@ function receiptForBill(receipt: NonNullable<typeof bills.$inferSelect.receipt>)
   return publicReceipt;
 }
 
+// Bills without their items, claims and receipt photo; readBills adds those.
 async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?: string) {
   if (groupId) await member(tx, groupId, userId);
   const rows = await tx
@@ -58,8 +59,6 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
       ),
     )
     .orderBy(users.id);
-  const details = await readItemDetailsInSnapshot(tx,
-    rows.filter(({ bill }) => bill.mode === 'items').map(({ bill }) => bill.id));
   const photos = await billNotePhotos(tx, rows.map(({ bill }) => bill.id));
   const namedBills = rows.map(({ bill }) => {
     const participants = shares
@@ -85,7 +84,6 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
       receipt: publicReceipt,
       frozenTaxRate: bill.receipt
         ? selectFrozenTaxRate(bill.receipt, bill.frozenTaxBaseCents ?? 0) : null,
-      ...(details.get(bill.id) ?? {}),
       participants,
       submittedCents,
       differenceCents: bill.totalCents - submittedCents,
@@ -96,8 +94,11 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
   return { bills: namedBills, people };
 }
 export async function readBills(userId: string, groupId?: string, id?: string) {
-  return db.transaction(async tx => (await readBillsInSnapshot(tx, userId, groupId, id)).bills,
-    { isolationLevel: "repeatable read", accessMode: "read only" });
+  return db.transaction(async tx => {
+    const { bills: rows } = await readBillsInSnapshot(tx, userId, groupId, id);
+    const details = await readItemDetailsInSnapshot(tx, rows.filter(bill => bill.mode === 'items').map(bill => bill.id));
+    return rows.map(bill => ({ ...bill, ...details.get(bill.id) }));
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 export async function readGroupBills(userId: string, groupId: string) {
   return db.transaction(async tx => {
