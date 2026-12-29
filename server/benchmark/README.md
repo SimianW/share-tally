@@ -6,7 +6,7 @@ This directory implements the replay and labelled-data parts of [#49](https://gi
 
 - **24 licensed, privacy-redacted images and hand-checked labels** in `receipts/`: 20 public-source receipts and 4 owner receipts (#50). See [selection, licences and labelling conventions](receipts/README.md).
 - **11 legacy diagnostic labels** in `legacy/`, paired with sanitized raw Azure analyses already checked into `server/test/fixtures/azure-receipt/`. These demonstrate the real mapper and current processing pipeline offline. They are **not** members of the 20-image release denominator. Source images are not copied because their redistribution rights were not confirmed.
-- **All 216 recordings for those images** in `recordings/`, made by the owner in #50: 24 images × 3 configurations = 72 Azure analyses, each with a baseline and a `two-stage` model recording.
+- **207 recordings for those images** in `recordings/`, made by the owner in #50: 24 images × 3 configurations = 72 Azure analyses, each with a baseline model recording, and 63 `two-stage` model recordings. The 9 `two-stage` files for the CORD receipts were removed with #114: they recorded a failed scan, which no longer happens.
 - **No genuine staged model recordings in the earlier comparison archive**. That archive's direct-image Gemini extraction is a different experiment, not an Azure-to-naming/taxability response. On the legacy labels, both pipelines use their production no-model fallback and report model coverage as missing; it is not a full-pipeline release pass.
 
 The **offline replay command** never obtains credentials, submits a photo or contacts Azure/the model. Provider results are replayed only from local files. The separate, explicitly opt-in `benchmark:record` command is a **live, potentially paid owner operation** for #50; implementing it does not authorize running it. Tests use explicitly synthetic provider responses to check recording/replay mechanics; those are not passed off as real recordings or public-dataset accuracy evidence.
@@ -31,7 +31,7 @@ Reports separate public release cases from legacy diagnostics and show per-field
 
 `runner.ts` exports `runBenchmark` and `readableReport`; `cli.ts` is the command wrapper.
 
-The committed-data run has all 72 complete replay pairs and reports **REGRESSION** (exit 1). On [#47](https://github.com/SimianW/share-tally/issues/47), the owner accepted the two remaining per-receipt taxability regressions, `open-prices-food-basics-30138/default` and `owner-002/default`, as model sampling variance rather than a release blocker. Any other regression is new. Do not use `--allow-incomplete` as the production release gate.
+The committed-data run has all 63 complete replay pairs the gate needs and reports **REGRESSION** (exit 1). On [#47](https://github.com/SimianW/share-tally/issues/47), the owner accepted the two remaining per-receipt taxability regressions, `open-prices-food-basics-30138/default` and `owner-002/default`, as model sampling variance rather than a release blocker. Any other regression is new. Do not use `--allow-incomplete` as the production release gate.
 
 ## Recording layout for the owner (#50)
 
