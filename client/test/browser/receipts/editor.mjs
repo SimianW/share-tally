@@ -407,7 +407,31 @@ async function failedReads(env) {
   await alice.getByRole('button', { name: 'Try again', exact: true }).click();
   await expect(titleField(alice)).toHaveValue('Recovered after retry');
   await expect(recoveredNotice(alice)).toBeVisible();
-  await alice.unroute(draftRequest);
+
+  // Losing the group read while editing marks the open form as stale, not as a group that would not open.
+  const refresh = () => alice.evaluate(() => window.dispatchEvent(new Event('online')));
+  const interrupted = alice.getByText('Live updates interrupted. Displayed data may be out of date.', { exact: true });
+  const groupRequest = `**/api/groups/${group.id}`;
+  let groupFailing = true;
+  await alice.route(groupRequest, route => groupFailing ? failure('Groups are unavailable.')(route) : route.continue());
+  await refresh();
+  await expect(alice.getByRole('alert')).toContainText('Live updates interrupted');
+  await expect(interrupted).toHaveCount(1);
+  await expect(alice.getByText('Could not open this group', { exact: true })).toHaveCount(0);
+  await expect(titleField(alice)).toHaveValue('Recovered after retry');
+  groupFailing = false;
+  await refresh();
+  await expect(interrupted).toHaveCount(0);
+
+  // Losing only the draft read is shown too, until a later read succeeds.
+  failing = true;
+  await refresh();
+  await expect(interrupted).toBeVisible();
+  await expect(alice.getByRole('alert')).toHaveCount(0);
+  await expect(titleField(alice)).toHaveValue('Recovered after retry');
+  failing = false;
+  await refresh();
+  await expect(interrupted).toHaveCount(0);
 }
 
 // Replacing scanned items with a new photo returns to the usual scan controls, and a

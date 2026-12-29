@@ -50,11 +50,14 @@ function recipients(state: EditorState, members: GroupDetail["members"], ownId: 
 
 export function ReceiptDraftForm({
   group,
+  groupStale,
   id,
   close,
   created,
 }: {
   group: GroupDetail;
+  /** The page already shows that live updates were interrupted. */
+  groupStale: boolean;
   id?: string;
   close: () => void;
   created: (bill: Bill) => void;
@@ -183,7 +186,7 @@ export function ReceiptDraftForm({
               : mode === "items" ? "You paid. Each person picks the items they bought."
               : "You paid. Each person enters their own share."}
           </p>}
-          {editor.syncError && processing && <p role="status">{editor.syncError}</p>}
+          {editor.syncError && !groupStale && <p role="status">{editor.syncError}</p>}
           <fieldset disabled={running || !!draft.initializationRevision || (processing && step !== 1)}>
             {step === 0 && (
               <ReceiptSourceStep key={`${reloads}:${state.baseline?.revision ?? 0}`} draft={draft} setFile={setFile} replace={replace} setReplace={setReplace}
