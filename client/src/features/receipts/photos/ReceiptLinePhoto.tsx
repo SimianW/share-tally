@@ -10,7 +10,7 @@ import { receiptLineGeometry } from "./receipt-line-geometry";
 // `fallback` replaces the crop once it is known that the line cannot be drawn.
 export function ReceiptLinePhoto({ id, version, page, polygon, subject, fallback = null }: {
   id: string;
-  version: number;
+  version: string;
   page: { width: number; height: number; unit: string };
   polygon: number[];
   subject?: string;
@@ -18,9 +18,9 @@ export function ReceiptLinePhoto({ id, version, page, polygon, subject, fallback
 }) {
   const api = useReceiptApi();
   const [open, setOpen] = useState(false);
-  const [photo, setPhoto] = useState<{ id: string; version: number; url: string; width: number; height: number } | { id: string; version: number; failed: true } | null>(null);
+  const [photo, setPhoto] = useState<{ id: string; version: string; url: string; width: number; height: number } | { id: string; version: string; failed: true } | null>(null);
   useEffect(() => {
-    return loadPhotoResource(signal => api.photo(id, signal), (url, signal) => {
+    return loadPhotoResource(() => api.photo(id, version), (url, signal) => {
       const image = new Image();
       image.onload = () => {
         if (!signal.aborted) setPhoto({ id, version, url, width: image.naturalWidth, height: image.naturalHeight });

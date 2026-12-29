@@ -1,4 +1,5 @@
-import type { AvatarReader, AvatarImages } from "../identity/avatars.js";
+import type { AvatarImages } from "../identity/avatar-cache.js";
+import type { AvatarReader } from "../identity/avatars.js";
 import { Router } from 'express';
 import { getGroupUser } from '../identity/users.js';
 import { deleteGroup } from '../workflows/delete-group.js';
@@ -59,10 +60,12 @@ export function createGroupsRouter(profiles: ProfileReader, avatars: AvatarReade
   });
 
   const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-  router.param('groupId', (_req, res, next, id: string) => {
+  router.param('groupId', (req, res, next, id: string) => {
     if (!uuid.test(id)) {
       res.status(404).json({ error: 'Group not found.' }); return;
     }
+    // PostgreSQL returns uuids in lowercase, and balances are looked up by that spelling.
+    req.params.groupId = id.toLowerCase();
     next();
   });
 

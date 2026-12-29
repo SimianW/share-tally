@@ -26,7 +26,7 @@ export function ReceiptItemsStep({
         {draft.photo && (
           <ReceiptPhoto
             id={draft.id}
-            version={draft.revision}
+            version={draft.photo.expiresAt}
             localPhoto={draft.pendingPhoto ?? undefined}
             expired={draft.photo.expired}
             review
@@ -54,7 +54,7 @@ export function ReceiptItemsStep({
           scanned={!!draft.photo && data.items.length > 0}
           onConfirm={confirmItem}
           photo={draft.photo && !draft.photo.expired && !draft.pendingPhoto
-            ? { id: draft.id, version: draft.revision, pages: data.receipt?.evidence?.pages }
+            ? { id: draft.id, version: draft.photo.expiresAt, pages: data.receipt?.evidence?.pages }
             : undefined}
         />
         {draft.photo && !draft.photo.expired && (

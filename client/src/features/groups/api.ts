@@ -11,7 +11,7 @@ export type { GroupDeletionEligibility,GroupDeletionReason,MemberPreview,MemberD
 import { useSyncSession } from '../../shared/api/SyncSession';
 import { useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { AccessError, cachedRead, refreshFinancialQueries } from '../../shared/api/query-cache';
+import { AccessError, belongsToGroup, cachedRead, refreshFinancialQueries } from '../../shared/api/query-cache';
 import { createTransport } from '../../shared/api/transport';
 
 // Mark before the DELETE request: its SSE event can arrive before the HTTP reply.
@@ -22,11 +22,7 @@ const locallyLeftGroups = new Set<string>();
 export function leftLocally(id: string) { return locallyLeftGroups.has(id); }
 
 export async function evictDeletedGroup(cache: QueryClient, id: string) {
-  const groupPath = `/groups/${id}`;
-  const scoped = { predicate: (query: { queryKey: readonly unknown[] }) => {
-    const path = String(query.queryKey[0]);
-    return path === groupPath || path.startsWith(`${groupPath}/`);
-  } };
+  const scoped = { predicate: (query: { queryKey: readonly unknown[] }) => belongsToGroup(String(query.queryKey[0]), id) };
   await cache.cancelQueries(scoped);
   cache.removeQueries(scoped);
   await cache.cancelQueries({ queryKey: ['/groups'], exact: true });
