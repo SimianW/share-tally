@@ -13,6 +13,10 @@ trigger:
 concurrency:
   limit: 1
 
+# Fetching the repository from GitHub can break off on a slow connection.
+clone:
+  retries: 5
+
 volumes:
   - name: docker-socket
     host:
