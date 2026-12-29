@@ -2710,6 +2710,38 @@ test('retrying a save with a negative adjustment and an item it cannot reach ret
   }
 });
 
+test('a photo that expires while the purge is running loses its evidence with its bytes', async () => {
+  const waiting = await scannedDraft();
+  const expiring = await scannedDraft();
+  await modelControl('recorded-evidence', 'recorded-evidence-ready');
+  try {
+    await json(await api(`/receipt-drafts/${expiring.id}/extract`, 'alice-token', 'POST', { revision: expiring.saved.revision }));
+    assert.ok((await awaitModelDraft(expiring.id)).data.items[0].evidence);
+  } finally {
+    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
+  }
+  await pool.query("UPDATE receipt_photos SET expires_at = now() - interval '1 second' WHERE draft_id = $1", [waiting.id]);
+  const holder = await pool.connect();
+  try {
+    await holder.query('BEGIN');
+    await holder.query('SELECT id FROM receipt_drafts WHERE id = $1 FOR UPDATE', [waiting.id]);
+    const purged = modelControl('purge-photos', 'photos-purged');
+    await eventually(async () => (await pool.query(
+      "SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'transactionid'")).rows[0].n === 1);
+    // The purge chose its photos before this one expired.
+    await pool.query('UPDATE receipt_photos SET expires_at = now() WHERE draft_id = $1', [expiring.id]);
+    await holder.query('COMMIT');
+    await purged;
+  } finally { holder.release(); }
+  await modelControl('purge-photos', 'photos-purged');
+  const photos = await pool.query('SELECT base64 FROM receipt_photos');
+  assert.deepEqual(photos.rows.map(row => row.base64), ['', '']);
+  const { data } = (await pool.query('SELECT data FROM receipt_drafts WHERE id = $1', [expiring.id])).rows[0];
+  assert.equal(data.receipt.evidence, undefined);
+  assert.ok(data.items.every((item: { evidence?: unknown }) => item.evidence === undefined));
+  assert.equal((await pool.query('SELECT 1 FROM receipt_evidence')).rowCount, 0);
+});
+
 test('per-scan latency logs contain timings and outcome but no receipt details', async () => {
   const { id, saved } = await scannedDraft();
   await modelControl('recorded-evidence', 'recorded-evidence-ready');
