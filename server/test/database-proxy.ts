@@ -17,9 +17,13 @@ export async function startDatabaseProxy(host: string, port: number) {
   // Connection attempts and protocol messages from the API, other than
   // Terminate: closing an idle pooled connection is not database work.
   let traffic = 0;
+  // What PostgreSQL sends the API while a test captures it.
+  let received: Buffer[] | undefined;
   const sockets = new Set<Socket>();
   function track(socket: Socket) {
     sockets.add(socket);
+    // Forward small messages at once; batching them would add delays to every query.
+    socket.setNoDelay(true);
     socket.once('close', () => sockets.delete(socket));
     socket.on('error', () => {});
   }
@@ -56,6 +60,7 @@ export async function startDatabaseProxy(host: string, port: number) {
     const upstream = createConnection({ host, port });
     track(upstream);
     client.on('data', chunk => { if (state !== 'stalled') upstream.write(chunk); });
+    upstream.on('data', (chunk: Buffer) => received?.push(chunk));
     upstream.pipe(client);
     client.once('close', () => upstream.destroy());
     upstream.once('close', () => client.destroy());
@@ -81,6 +86,12 @@ export async function startDatabaseProxy(host: string, port: number) {
     checkpoint() {
       const start = traffic;
       return () => traffic - start;
+    },
+    // The bytes PostgreSQL sends the API while the action runs.
+    async receivedDuring(action: () => Promise<unknown>) {
+      const chunks: Buffer[] = received = [];
+      try { await action(); return Buffer.concat(chunks); }
+      finally { received = undefined; }
     },
     // Traffic the API sends while the test waits.
     async trafficDuring(ms: number) {
