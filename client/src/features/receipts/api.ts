@@ -102,15 +102,8 @@ export function useReceiptApi() {
       photo: (id: string, expiresAt: string) => cache.fetchQuery({
         queryKey: [`/receipt-drafts/${id}/photo`, expiresAt],
         staleTime: Infinity,
-        queryFn: async ({ signal }) => {
-          const token = await getToken();
-          const response = await fetch(`/api/receipt-drafts/${id}/photo`, {
-            signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (!response.ok) throw new Error("Photo unavailable or expired.");
-          return response.blob();
-        },
+        queryFn: ({ signal }) => transport.blob(`/receipt-drafts/${id}/photo`,
+          AbortSignal.any([signal, AbortSignal.timeout(60_000)])),
       }),
     };
   }, [getToken, cache, session]);
