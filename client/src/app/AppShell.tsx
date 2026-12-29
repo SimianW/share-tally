@@ -169,7 +169,11 @@ export default function AppShell({
 
   return (
     <div className="play">
-      <a className="skip-link" href="#main-content">
+      {/* The hash holds the route, so following this link would leave the page. */}
+      <a className="skip-link" href="#main-content" onClick={event => {
+        event.preventDefault();
+        document.getElementById('main-content')?.focus();
+      }}>
         Skip to content
       </a>
       <TopBar account={account} openAccount={openAccount} />

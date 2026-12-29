@@ -9,6 +9,7 @@ export const scenarios = [
   { name: 'bill-file-large', environment: receiptEnvironment, run: largeBillFile },
   { name: 'bill-file-invalid', environment: receiptEnvironment, run: invalidBillFile },
   { name: 'bill-file-replace', environment: receiptEnvironment, run: replaceDraft },
+  { name: 'bill-file-keeps-photo', environment: { ...receiptEnvironment, firstExtractionFails: true }, run: importOverPhoto },
   { name: 'bill-file-import', environment: receiptEnvironment, run: importBillFile },
   { name: 'bill-file-busy', environment: receiptEnvironment, run: importWhileSaving },
   { name: 'bill-file-save-failure', environment: receiptEnvironment, run: importSaveFailure },
@@ -173,6 +174,36 @@ async function importBillFile(env) {
   const imported = (await env.api(`/bills/${bob.url().split('/').at(-1)}`, 'bob-token')).bill;
   assert.equal(imported.initiatorId, imported.participants.find(person => person.displayName === 'Bob').userId);
   assert.equal(imported.groupId, group.id);
+}
+
+// A failed scan leaves a draft with only its photo. An import deletes that photo, so it asks first.
+async function importOverPhoto(env) {
+  const { alice, group, newBillRoute } = await receiptGroup(env);
+  await alice.goto(newBillRoute);
+  await alice.getByLabel('Choose a receipt image').setInputFiles({
+    name: 'receipt.png', mimeType: 'image/png', buffer: await receiptPhoto(300, 500),
+  });
+  await alice.getByRole('button', { name: 'Use this photo', exact: true }).click();
+  await expect(alice.getByText('Test extraction unavailable. Your draft is safe.')).toBeVisible();
+  const [{ id }] = (await env.api(`/groups/${group.id}/receipt-drafts`)).drafts;
+  const saved = async () => (await env.api(`/receipt-drafts/${id}`)).draft;
+  assert.ok((await saved()).photo);
+  const pick = () => alice.getByLabel('Import a bill file', { exact: true }).setInputFiles({
+    name: 'dinner.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      format: 'sharetally.bill', version: 1, mode: 'manual', title: 'Dinner', totalCents: 1234, notes: '',
+    })),
+  });
+  const confirm = alice.getByRole('dialog', { name: "Replace what's in this draft with the imported bill?", exact: true });
+  await pick();
+  await expect(confirm).toContainText('Your receipt photo will be deleted.');
+  await confirm.getByRole('button', { name: 'Keep draft', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(alice.getByRole('img', { name: 'Original cropped receipt' })).toBeVisible();
+  assert.ok((await saved()).photo);
+  await pick();
+  await confirm.getByRole('button', { name: 'Replace draft', exact: true }).click();
+  await expect(alice.getByLabel('Bill title', { exact: true })).toHaveValue('Dinner');
+  assert.equal((await saved()).photo, null);
 }
 
 async function replaceDraft(env) {
