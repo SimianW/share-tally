@@ -38,6 +38,8 @@ export const extractedReceipt = z.object({
   discountFallback: z.boolean().optional(),
   taxTotal: money.nullable(),
   otherCharges: z.number().min(-MAX_RECEIPT_AMOUNT).max(MAX_RECEIPT_AMOUNT).nullable(),
+  /** A receipt-wide amount was left empty, so each item's part of it needs checking. */
+  splitUncertain: z.boolean().optional(),
   warnings: z.array(z.string()),
 });
 export type ExtractedReceipt = z.infer<typeof extractedReceipt>;
@@ -54,7 +56,7 @@ export function extractionDefaults(data: ExtractedReceipt) {
     );
   const items: DraftItemInput[] = data.items.map((i) => ({
     id: randomUUID(),
-    needsCheck: needsCheckForScan({ amountCents: i.amount === null ? null : cents(i.amount), evidence: i.evidence }),
+    needsCheck: data.splitUncertain || needsCheckForScan({ amountCents: i.amount === null ? null : cents(i.amount), evidence: i.evidence }),
     manualFinal: false,
     taxable: i.taxable,
     originalText: i.description.slice(0, 1000),

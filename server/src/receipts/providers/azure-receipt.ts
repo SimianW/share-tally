@@ -250,12 +250,14 @@ export function mapAzureAnalysis(result: AnalyzeResult) {
   };
   const items = data.items.map((item) => ({ ...item, totalPrice: accepted(item.totalPrice, "an item price") }));
   const subtotal = accepted(data.subtotal, "the subtotal");
-  const taxTotal = accepted(
-    data.taxes.length ? data.taxes.reduce((sum, tax) => sum + tax.amount, 0) : null, "the tax");
-  const total = accepted(data.total, "the total");
+  const taxes = data.taxes.map((tax) => accepted(tax.amount, "the tax")).filter((value) => value !== null);
+  const taxTotal = accepted(taxes.length ? taxes.reduce((sum, tax) => sum + tax, 0) : null, "the tax");
   // extractionDefaults subtracts own discounts from this overall total.
   const discountTotal = accepted(
     (data.discountTotal + data.items.reduce((sum, item) => sum + item.discountCents, 0)) / 100, "a discount");
+  // These decide how costs are split between items, unlike a total, which stays visibly missing.
+  const splitUncertain = ["the subtotal", "the tax", "a discount"].some((name) => leftEmpty.has(name));
+  const total = accepted(data.total, "the total");
   return extractedReceipt.parse({
     merchant: data.merchant,
     evidence: data.evidence,
@@ -283,6 +285,7 @@ export function mapAzureAnalysis(result: AnalyzeResult) {
     discountTotal,
     discountFallback: data.discountFallback,
     otherCharges: null,
+    splitUncertain,
     warnings: [
       ...(leftEmpty.size
         ? [`Some amounts were unreadable or above the CAD 10,000 limit, so they were left empty: ${[...leftEmpty].join(", ")}. Check the receipt and enter them.`]

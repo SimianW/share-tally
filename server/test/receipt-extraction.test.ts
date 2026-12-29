@@ -232,6 +232,21 @@ test("an amount outside the accepted range is left empty for checking and never 
   assert.deepEqual(coupon.items.map((item) => item.amountCents), [2000, 1000]);
   assert.equal(coupon.receipt.discountCents, 200);
 
+  // These amounts decide how costs are split, so every item stays marked after the message is gone.
+  for (const draft of [tax, subtotal, coupon]) assert.ok(draft.items.every((item) => item.needsCheck));
+  assert.ok((await scan((fields) => set(fields.Total, 129999))).items.every((item) => !item.needsCheck));
+
+  // One misread tax line leaves the readable one in place, and a negative one is not subtracted.
+  for (const amount of [12999, -0.3]) {
+    const taxes = await scan((fields) => {
+      delete fields.TotalTax;
+      fields.TaxDetails = { valueArray: [1.3, amount].map((value) => ({ valueObject: { Amount: { valueCurrency: { amount: value, currencyCode: "CAD" } } } })) };
+    });
+    assert.deepEqual(taxes.leftEmpty, ["the tax"]);
+    assert.equal(taxes.receipt.taxCents, 130);
+    assert.ok(taxes.items.every((item) => item.needsCheck));
+  }
+
   const several = await scan((fields) => { set(fields.Total, 250000); set(fields.Subtotal, 250000); });
   assert.deepEqual(several.leftEmpty, ["the subtotal, the total"]);
 });

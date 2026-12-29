@@ -2733,6 +2733,10 @@ test('a photo that expires while the purge is running loses its evidence with it
     await holder.query('COMMIT');
     await purged;
   } finally { holder.release(); }
+  // That purge leaves the later photo whole: bytes, saved scan and the draft's own evidence.
+  const kept = (await pool.query(`SELECT p.base64 <> '' AS bytes, e.draft_id IS NOT NULL AS scan, d.data FROM receipt_photos p
+    JOIN receipt_drafts d ON d.id = p.draft_id LEFT JOIN receipt_evidence e ON e.draft_id = p.draft_id WHERE p.draft_id = $1`, [expiring.id])).rows[0];
+  assert.deepEqual([kept.bytes, kept.scan, !!kept.data.items[0].evidence], [true, true, true]);
   await modelControl('purge-photos', 'photos-purged');
   const photos = await pool.query('SELECT base64 FROM receipt_photos');
   assert.deepEqual(photos.rows.map(row => row.base64), ['', '']);
