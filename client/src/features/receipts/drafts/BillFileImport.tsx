@@ -1,7 +1,7 @@
 import { readBillFile, type BillFileDraft, type BillFileReason } from '@share-tally/domain/bill-file';
 import { MAX_BILL_ITEM_TOTAL_CENTS } from '@share-tally/domain/draft-pricing';
 import { money } from '../../../shared/money';
-import type { ReceiptData } from '@share-tally/domain/contracts/receipts';
+import type { ReceiptDraft } from '@share-tally/domain/contracts/receipts';
 import { CircleAlert, FileJson, PencilLine } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import Dialog from '../../../shared/ui/Dialog';
@@ -17,7 +17,7 @@ const messages: Record<BillFileReason, string> = {
 
 /** A separate picker keeps bill files out of the receipt photo/cropping path. */
 export function BillFileImport({ draft, apply, typeItems }: {
-  draft: ReceiptData;
+  draft: ReceiptDraft;
   /** False only when the draft was left unchanged; save errors belong to the editor. */
   apply: (data: BillFileDraft) => Promise<boolean>;
   typeItems: () => void;
@@ -29,6 +29,7 @@ export function BillFileImport({ draft, apply, typeItems }: {
   useEffect(() => () => { pick.current++; }, []);
   const [reading, setReading] = useState(false);
   const [error, setError] = useState('');
+  const hasPhoto = !!draft.photo && !draft.photo.expired;
   const [pending, setPending] = useState<{ filename: string; data: BillFileDraft } | null>(null);
 
   async function applyBill(data: BillFileDraft) {
@@ -50,8 +51,8 @@ export function BillFileImport({ draft, apply, typeItems }: {
       if (selection !== pick.current) return;
       const result = readBillFile(text);
       if (!result.ok) { setError(messages[result.reason]); return; }
-      const current = latestDraft.current;
-      if (current.title || current.items.length || current.totalCents !== null)
+      const { data: current, photo } = latestDraft.current;
+      if (current.title || current.items.length || current.totalCents !== null || current.notes || (photo && !photo.expired))
         setPending({ filename: file.name, data: result.draft });
       else void applyBill(result.draft);
     } catch {
@@ -76,7 +77,7 @@ export function BillFileImport({ draft, apply, typeItems }: {
       <CircleAlert size={19} aria-hidden="true" /><div><strong>{error}</strong><p>Nothing has been filled in.</p></div>
     </div>}
     {pending && <Dialog title="Replace what's in this draft with the imported bill?" kicker="Import a bill" close={() => setPending(null)}>
-      <p>Your current items and details will be replaced by <strong>{pending.filename}</strong>.</p>
+      <p>Your current items and details will be replaced by <strong>{pending.filename}</strong>.{hasPhoto && ' Your receipt photo will be deleted.'}</p>
       <div className="dialog-actions">
         <Button variant="secondary" onClick={() => setPending(null)}>Keep draft</Button>
         <Button onClick={() => { const data = pending.data; setPending(null); void applyBill(data); }}>Replace draft</Button>
