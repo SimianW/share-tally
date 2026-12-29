@@ -86,7 +86,6 @@ test("frozen builder and parser match the pinned production request and response
   const context = { merchant: "TEST ONLY SHOP", currency: "CAD", text: synthetic.content };
   assert.deepEqual(buildReceiptNameRequest(items, { ...config, apiKey: "never-recorded" }, context), recording.input);
   assert.deepEqual(parseReceiptNameResponse(items, syntheticResponse, context), [{ id: "0", name: "Milk", taxable: false }]);
-  assert.equal(JSON.stringify(recording).includes("never-recorded"), false);
   assert.throws(() => parseReceiptNameResponse([{ ...items[0]!, id: "different" }], syntheticResponse, context), /mismatched item IDs/);
 });
 

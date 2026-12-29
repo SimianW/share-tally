@@ -81,7 +81,7 @@ export async function startEnvironment({ backend = true, remoteHost = null, firs
     const vite = await createServer({
       root: clientRoot, configFile: false, envDir: false, logLevel: 'warn',
       // Keep the test-only Clerk bundle separate from production dependency caching.
-      cacheDir: `${clientRoot}node_modules/.vite-smoke`,
+      cacheDir: `${clientRoot}node_modules/.vite-smoke${process.env.SHARE_TALLY_BROWSER_WORKER ?? ''}`,
       define: { 'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('test-only-clerk-boundary') },
       plugins: [themeBootstrap(), { name: 'smoke-clerk', enforce: 'pre', resolveId(id) {
         if (id === '@clerk/react') return `${clientRoot}test/clerk.tsx`;
@@ -145,6 +145,13 @@ export async function startEnvironment({ backend = true, remoteHost = null, firs
       }, identity);
       const page = await context.newPage();
       page.setDefaultTimeout(10_000);
+      // Playwright stops intercepting when a page's last route goes, for example after `times: 1`.
+      // The app's next request can then hang, so a route that matches nothing keeps interception on.
+      const route = page.route.bind(page);
+      page.route = async (...args) => {
+        await route('**/keep-interception-on', () => {});
+        return route(...args);
+      };
       page.on('pageerror', error => errors.push(error.message));
       page.on('requestfailed', request => {
         if (request.failure()?.errorText !== 'net::ERR_NETWORK_CHANGED') return;

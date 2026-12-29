@@ -122,6 +122,7 @@ function ShareEditor({ bill, api, saved, refresh }: Props) {
       <AmountPortion
         totalCents={bill.totalCents}
         count={bill.participants.length}
+        initiatorId={bill.initiatorId}
         others={bill.participants.filter((p) => !p.isCurrentUser).map((person) => ({ person, cents: person.amountCents }))}
         amount={amount}
         setAmount={setAmount}

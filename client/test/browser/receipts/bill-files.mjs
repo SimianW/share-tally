@@ -2,15 +2,15 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { readFile, mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
-import { receiptEnvironment, receiptGroup, receiptPhoto } from './fixtures.mjs';
+import { receiptEnvironment, receiptFriends, receiptGroup, receiptPhoto } from './fixtures.mjs';
 
 export const scenarios = [
   { name: 'bill-file-type', environment: receiptEnvironment, run: wrongBillFileType },
   { name: 'bill-file-large', environment: receiptEnvironment, run: largeBillFile },
   { name: 'bill-file-invalid', environment: receiptEnvironment, run: invalidBillFile },
   { name: 'bill-file-replace', environment: receiptEnvironment, run: replaceDraft },
+  { name: 'bill-file-keeps-photo', environment: { ...receiptEnvironment, firstExtractionFails: true }, run: importOverPhoto },
   { name: 'bill-file-import', environment: receiptEnvironment, run: importBillFile },
-  { name: 'bill-file-export', environment: receiptEnvironment, run: exportBillFile },
   { name: 'bill-file-busy', environment: receiptEnvironment, run: importWhileSaving },
   { name: 'bill-file-save-failure', environment: receiptEnvironment, run: importSaveFailure },
 ];
@@ -105,7 +105,7 @@ async function savedItemBill(env, group, memberIds) {
 }
 
 async function exportBillFile(env) {
-  const { group, memberIds } = await receiptGroup(env);
+  const { group, ids: memberIds } = await receiptFriends(env);
   const bill = await savedItemBill(env, group, memberIds);
   // A participant who did not pay can export too.
   const bob = await env.pageFor('bob-token', { width: 1440, height: 1000 });
@@ -123,8 +123,6 @@ async function exportBillFile(env) {
       { name: 'Milk', quantity: '1', amountCents: 2000, discountCents: 0, taxable: false },
     ],
   });
-  await mkdir('/tmp/bill-file-impl', { recursive: true });
-  await bob.screenshot({ path: '/tmp/bill-file-impl/bill-export-1440.png', fullPage: true, animations: 'disabled' });
   return bob;
 }
 
@@ -136,13 +134,10 @@ async function importBillFile(env) {
   await bob.goto(`${env.base}#/new-bill/${group.id}`);
   const importLink = bob.getByRole('button', { name: 'Import a bill', exact: true });
   await expect(importLink).toBeVisible({ timeout: 3000 });
-  await bob.screenshot({ path: '/tmp/bill-file-impl/step01-idle-1440.png', fullPage: true, animations: 'disabled' });
   await bob.setViewportSize({ width: 390, height: 844 });
   await importLink.scrollIntoViewIfNeeded();
   await expect(importLink).toBeInViewport();
   assert.equal(await bob.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
-  await bob.evaluate(() => { document.activeElement?.blur(); window.scrollTo(0, 0); });
-  await bob.screenshot({ path: '/tmp/bill-file-impl/step01-idle-390.png', fullPage: true, animations: 'disabled' });
   await bob.setViewportSize({ width: 1440, height: 1000 });
   // Test the real picker separately from the receipt photo inputs.
   const chooserPromise = bob.waitForEvent('filechooser');
@@ -165,7 +160,6 @@ async function importBillFile(env) {
   assert.deepEqual(saved.data.participantIds, []);
   assert.deepEqual(saved.data.items.map(item => item.finalCents), [1100, 2000]);
   assert.equal(saved.data.notes, 'Bring bags');
-  await bob.screenshot({ path: '/tmp/bill-file-impl/step03-imported-1440.png', fullPage: true, animations: 'disabled' });
   await bob.reload();
   await expect(bob.getByLabel('Bill title', { exact: true })).toHaveValue('Weekly groceries');
   await expect(bob.getByRole('checkbox', { checked: true })).toHaveCount(0);
@@ -180,6 +174,36 @@ async function importBillFile(env) {
   const imported = (await env.api(`/bills/${bob.url().split('/').at(-1)}`, 'bob-token')).bill;
   assert.equal(imported.initiatorId, imported.participants.find(person => person.displayName === 'Bob').userId);
   assert.equal(imported.groupId, group.id);
+}
+
+// A failed scan leaves a draft with only its photo. An import deletes that photo, so it asks first.
+async function importOverPhoto(env) {
+  const { alice, group, newBillRoute } = await receiptGroup(env);
+  await alice.goto(newBillRoute);
+  await alice.getByLabel('Choose a receipt image').setInputFiles({
+    name: 'receipt.png', mimeType: 'image/png', buffer: await receiptPhoto(300, 500),
+  });
+  await alice.getByRole('button', { name: 'Use this photo', exact: true }).click();
+  await expect(alice.getByText('Test extraction unavailable. Your draft is safe.')).toBeVisible();
+  const [{ id }] = (await env.api(`/groups/${group.id}/receipt-drafts`)).drafts;
+  const saved = async () => (await env.api(`/receipt-drafts/${id}`)).draft;
+  assert.ok((await saved()).photo);
+  const pick = () => alice.getByLabel('Import a bill file', { exact: true }).setInputFiles({
+    name: 'dinner.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
+      format: 'sharetally.bill', version: 1, mode: 'manual', title: 'Dinner', totalCents: 1234, notes: '',
+    })),
+  });
+  const confirm = alice.getByRole('dialog', { name: "Replace what's in this draft with the imported bill?", exact: true });
+  await pick();
+  await expect(confirm).toContainText('Your receipt photo will be deleted.');
+  await confirm.getByRole('button', { name: 'Keep draft', exact: true }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(alice.getByRole('img', { name: 'Original cropped receipt' })).toBeVisible();
+  assert.ok((await saved()).photo);
+  await pick();
+  await confirm.getByRole('button', { name: 'Replace draft', exact: true }).click();
+  await expect(alice.getByLabel('Bill title', { exact: true })).toHaveValue('Dinner');
+  assert.equal((await saved()).photo, null);
 }
 
 async function replaceDraft(env) {
@@ -209,8 +233,6 @@ async function replaceDraft(env) {
   const confirm = alice.getByRole('dialog', { name: "Replace what's in this draft with the imported bill?", exact: true });
   await expect(confirm).toBeVisible({ timeout: 3000 });
   await expect(confirm).toContainText('dinner.sharetally.json');
-  await mkdir('/tmp/bill-file-impl', { recursive: true });
-  await alice.screenshot({ path: '/tmp/bill-file-impl/step01-confirm-1440.png', fullPage: true, animations: 'disabled' });
   await confirm.getByRole('button', { name: 'Keep draft', exact: true }).click();
   await expect(confirm).toHaveCount(0);
   await expect(alice.getByLabel('Total to split', { exact: true })).toHaveValue('55.00');
@@ -262,8 +284,6 @@ async function invalidBillFile(env) {
   await expect(alice.getByRole('alert')).toContainText('Nothing has been filled in.');
   await expect(stepButton('People')).toBeDisabled();
   assert.deepEqual((await env.api(`/groups/${group.id}/receipt-drafts`)).drafts, []);
-  await mkdir('/tmp/bill-file-impl', { recursive: true });
-  await alice.screenshot({ path: '/tmp/bill-file-impl/step01-error-1440.png', fullPage: true, animations: 'disabled' });
   await input.setInputFiles({ name: 'over-limit.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify({
     format: 'sharetally.bill', version: 1, mode: 'items', title: 'Equipment', totalCents: 1_000_000, notes: '',
     receipt: { subtotalCents: null, taxCents: 0, discountCents: 0, extraCents: 0, pricesIncludeTax: false },

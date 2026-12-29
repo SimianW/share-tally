@@ -402,30 +402,48 @@ async function failedReads(env) {
 }
 
 // Replacing scanned items with a new photo returns to the usual scan controls, and a
-// scan whose photo is unavailable is an ordinary error, not a deleted draft.
+// scan whose photo is unavailable is an ordinary error, not a deleted draft. The editor
+// always shows the current photo: the unsaved one first, then the one stored last.
 async function rescan(env) {
   const { newBillRoute, alice, titledDraft } = await receiptGroup(env);
   const id = await titledDraft('Rescanned receipt');
   await alice.goto(`${newBillRoute}/${id}`);
-  const chooseAndCrop = async name => {
-    await alice.getByLabel('Choose a receipt image').setInputFiles({ name, mimeType: 'image/png', buffer: await receiptPhoto(300, 500) });
+  const chooseAndCrop = async (name, background) => {
+    await alice.getByLabel('Choose a receipt image').setInputFiles({ name, mimeType: 'image/png', buffer: await receiptPhoto(300, 500, background) });
     await alice.getByRole('button', { name: 'Use this photo', exact: true }).click();
   };
   const row = alice.getByRole('button', { name: 'Edit Friendly item 1', exact: true });
   const replaceItems = alice.getByRole('button', { name: 'Scan and replace current items…', exact: true });
   const keepItems = alice.getByRole('button', { name: 'Keep current items', exact: true });
-  await chooseAndCrop('receipt.png');
+  const shownPhoto = () => alice.getByRole('img', { name: 'Original cropped receipt', exact: true }).evaluate(async image => {
+    const bytes = new Uint8Array(await (await fetch(image.src)).arrayBuffer());
+    return btoa(Array.from(bytes, byte => String.fromCharCode(byte)).join(''));
+  });
+  const storedPhoto = async () => (await env.pool.query('SELECT base64 FROM receipt_photos WHERE draft_id = $1', [id])).rows[0].base64;
+  await chooseAndCrop('receipt.png', '#f8f8f2');
   await expect(row).toBeEnabled();
+  const firstPhoto = await storedPhoto();
+  await expect.poll(shownPhoto).toBe(firstPhoto);
 
   await replaceItems.click();
   await expect(keepItems).toBeVisible();
   await alice.getByRole('button', { name: 'Replace receipt photo', exact: true }).click();
   await expect(alice.getByRole('heading', { name: 'How do you want to split it?' })).toBeVisible();
-  await chooseAndCrop('second.png');
+  const saveRequest = `**/api/groups/*/receipt-drafts/${id}`;
+  await alice.route(saveRequest, route => route.fulfill({ status: 503, json: { error: 'Save failed.' } }));
+  await chooseAndCrop('second.png', '#336699');
+  await expect(alice.getByText('Save failed.', { exact: true })).toBeVisible();
+  const pendingPhoto = (await storedDraft(alice, id)).pendingPhoto;
+  assert.ok(pendingPhoto);
+  await expect.poll(shownPhoto).toBe(pendingPhoto);
+  await alice.unroute(saveRequest);
+  await alice.getByRole('button', { name: 'Replace current items with a new scan', exact: true }).click();
   await expect(alice.getByRole('heading', { name: 'Check your items' })).toBeVisible();
   await expect(row).toBeEnabled();
   await expect(replaceItems).toBeVisible();
   await expect(keepItems).toHaveCount(0);
+  assert.notEqual(await storedPhoto(), firstPhoto);
+  await expect.poll(shownPhoto).toBe(await storedPhoto());
 
   const unavailable = 'No photo is available. Receipt photos expire after six months.';
   const extractRequest = '**/api/receipt-drafts/*/extract';

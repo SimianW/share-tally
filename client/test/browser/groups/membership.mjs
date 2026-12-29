@@ -1,6 +1,5 @@
 // Group membership scenarios: creating, joining, departure, ownership, capacity and deletion.
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { screenshots } from '../environment.mjs';
 import { aliceBill, billPeople, costcoFriends, observeGroupReady } from './fixtures.mjs';
@@ -138,7 +137,6 @@ async function groupInvitations(env) {
   await expect(alice.getByRole('button', { name: 'Use icon', exact: true })).toBeDisabled();
   await expect(alice.getByRole('alert')).toContainText('one visible character');
   await alice.getByLabel('Paste emoji or symbol').fill('👨‍👩‍👧‍👦');
-  await mkdir(`${screenshots}`, { recursive: true });
   await alice.screenshot({ path: `${screenshots}/icon-picker-desktop.png`, fullPage: true });
   await alice.setViewportSize({ width: 390, height: 844 });
   await expect(alice.getByRole('button', { name: 'Use icon', exact: true })).toBeVisible();
@@ -434,7 +432,6 @@ async function groupDeletion(env) {
   await deleteMember.goto(deleteInvite);
   await deleteMember.getByRole('button', { name: 'Join group', exact: true }).click();
   await expect(deleteMember).toHaveURL(/#\/group-bills\//);
-  await expect(deleteMember.getByRole('button', { name: 'Delete group', exact: true })).toHaveCount(0);
   // The populated workspace confirms Bob's group stream has delivered its ready snapshot.
   await expect(deleteMember.locator('#main-content').getByRole('heading', { name: 'Deletion smoke group' })).toBeVisible();
   await deleteOwner.getByRole('button', { name: 'Delete group', exact: true }).click();

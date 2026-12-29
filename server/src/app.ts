@@ -8,8 +8,9 @@ import { syncDisplayNames } from './workflows/sync-display-names.js';
 import { getGroupUser } from './identity/users.js';
 import { requireMember } from './groups/group-access.js';
 import { createRepaymentsRouter } from './repayments/repayment-routes.js';
-import { profileAvatars } from './identity/avatar-profile.js';
-import { createAvatarReader, type AvatarLookup } from './identity/avatars.js';
+import { profileAvatarLookup } from './identity/avatar-profile.js';
+import type { AvatarLookup } from './identity/avatar-cache.js';
+import { createAvatarReader } from './identity/avatars.js';
 import { createBillsRouter } from './bills/bill-routes.js';
 import { checkDatabase, db } from './db/index.js';
 import { BillError } from "./shared/bill-error.js";
@@ -42,10 +43,7 @@ type Authentication = {
 // Authentication is the external boundary replaced by the test entry point.
 // Normal startup supplies no override and always uses Clerk verification.
 export function createApp(auth: Authentication = {
-  avatarUrl: async id => {
-    const user = await clerkClient.users.getUser(id);
-    return profileAvatars(user);
-  },
+  avatarUrl: profileAvatarLookup(id => clerkClient.users.getUser(id)),
   middleware: clerkMiddleware(),
   expiresAt: req => (getAuth(req).sessionClaims?.exp ?? 0) * 1000,
   userId: (req) => {
@@ -97,16 +95,18 @@ export function createApp(auth: Authentication = {
     if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(req.params.groupId)) {
       res.status(404).json({ error: 'Group not found.' }); return;
     }
+    // Events are published under PostgreSQL's lowercase spelling.
+    const groupId = req.params.groupId.toLowerCase();
     const user = await getGroupUser(res.locals.clerkUserId, profiles);
-    await requireMember(db, req.params.groupId, user.id);
+    await requireMember(db, groupId, user.id);
     const expiresAt = streamExpiry(req);
     if (expiresAt <= Date.now()) { res.status(401).end(); return; }
     if (res.destroyed) return;
-    openGroupEvents(req.params.groupId, user.id, res, expiresAt);
+    openGroupEvents(groupId, user.id, res, expiresAt);
     // A departure or deletion committing between the check above and this
     // subscription could not end it, so confirm access again now that it is
     // registered. Ending the stream makes the reader reconnect and see the 404.
-    try { await requireMember(db, req.params.groupId, user.id); }
+    try { await requireMember(db, groupId, user.id); }
     catch (error) {
       if (!(error instanceof BillError && error.status === 404)) throw error;
       res.end();

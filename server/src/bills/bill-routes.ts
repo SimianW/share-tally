@@ -16,7 +16,7 @@ export function createBillsRouter(
   const readWithAvatars = async (...args: Parameters<typeof readBills>) => {
     return withAvatars(await readBills(...args));
   };
-  const withAvatars = async (bills: Awaited<ReturnType<typeof readBills>>) => {
+  const withAvatars = async <T extends { participants: { userId: string }[] }>(bills: T[]) => {
     const images = await avatars(bills.flatMap(bill => bill.participants.map(p => p.userId)));
     return bills.map(bill => ({ ...bill, participants: bill.participants.map(p => ({
       ...p, ...images.get(p.userId),

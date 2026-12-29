@@ -40,8 +40,10 @@ export function holdHeavyCheckLock(description = process.argv.slice(1).join(' ')
     const holder = buffer.toString('utf8', 0, readSync(fd, buffer, 0, buffer.length, 0)).trim() || 'an unknown process';
     console.error(`heavy-lock: waiting for ${path}, held by ${holder}. This run starts once the holder exits, `
       + 'which can take many minutes; run heavy checks in the background or with a long tool timeout.');
+    const queued = performance.now();
     const wait = flock([]);
     if (wait.status !== 0) throw new Error(`flock exited with ${wait.status ?? wait.signal} while waiting for ${path}`);
+    console.error(`heavy-lock: acquired ${path} after waiting ${((performance.now() - queued) / 1000).toFixed(1)} s.`);
   }
   ftruncateSync(fd);
   writeSync(fd, `pid ${process.pid} since ${new Date().toISOString()} in ${process.cwd()}: ${description}\n`, 0);

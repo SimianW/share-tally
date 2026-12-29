@@ -57,8 +57,27 @@ test('a passing gate runs nested heavy checks under its lock without waiting', a
   const { status, output } = await runGate(t, { check: nested, browserCheck: nested });
   assert.equal(status, 0, output);
   assert.equal(output.match(/nested ran/g)?.length, 2, output);
-  assert.doesNotMatch(output, /waiting for/);
+  assert.doesNotMatch(output, /waiting for|acquired/);
   assert.match(output, /Gate passed\./);
+});
+
+test('a queued check reports how long it waited, then runs', { skip: !hasFlock && 'needs flock(1)' }, async t => {
+  const lock = join(await temporaryDirectory(t), 'lock');
+  const env = { ...process.env, SHARE_TALLY_HEAVY_LOCK: lock };
+  delete env.SHARE_TALLY_HEAVY_LOCK_HELD;
+  const holder = spawn('flock', [lock, 'sh', '-c', 'echo held; cat'], { stdio: ['pipe', 'pipe', 'inherit'] });
+  t.after(() => holder.stdin.end());
+  await once(holder.stdout, 'data');
+  const queued = spawn(process.execPath, [heavyLock, 'sh', '-c', 'echo ran >&2'], { env, stdio: ['ignore', 'inherit', 'pipe'] });
+  let output = '';
+  queued.stderr.setEncoding('utf8').on('data', chunk => { output += chunk; });
+  await once(queued.stderr, 'data');
+  assert.match(output, /^heavy-lock: waiting for/);
+  assert.doesNotMatch(output, /acquired|ran/);
+  holder.stdin.end();
+  const [code] = await once(queued, 'close');
+  assert.equal(code, 0, output);
+  assert.match(output, /\nheavy-lock: acquired .* after waiting \d+\.\d s\.\nran\n$/);
 });
 
 test('without flock the gate runs once without the lock', async t => {
@@ -82,16 +101,17 @@ test('the lock stays held until a descendant outlives the killed wrapper', { ski
   delete env.SHARE_TALLY_HEAVY_LOCK_HELD;
   const isFree = () => spawnSync('flock', ['-n', lock, 'true']).status === 0;
   // sh dies on SIGTERM without signalling its background sleep, as it leaves a foreground docker run.
-  const wrapper = spawn(process.execPath, [heavyLock, 'sh', '-c', 'sleep 3 & echo $!; wait'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+  const wrapper = spawn(process.execPath, [heavyLock, 'sh', '-c', 'sleep 60 & echo $!; wait'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
   const [orphan] = await once(wrapper.stdout, 'data');
-  t.after(() => { try { process.kill(Number(orphan), 'SIGKILL'); } catch {} });
-  const started = Date.now();
-  wrapper.kill('SIGTERM');
-  const [code] = await once(wrapper, 'exit');
-  assert.equal(code, 143);
-  assert.equal(isFree(), false, 'the lock was released while the orphaned sleep still ran');
+  try {
+    wrapper.kill('SIGTERM');
+    const [code] = await once(wrapper, 'exit');
+    assert.equal(code, 143);
+    assert.equal(isFree(), false, 'the lock was released while the orphaned sleep still ran');
+  } finally {
+    process.kill(Number(orphan), 'SIGTERM');
+  }
   assert.equal(spawnSync('flock', ['-w', '10', lock, 'true']).status, 0);
-  assert.ok(Date.now() - started > 2000, 'the lock was released before the orphaned sleep exited');
 });
 
 test('SIGINT sent to the wrapper alone stops the command', { skip: !hasFlock && 'needs flock(1)' }, async t => {

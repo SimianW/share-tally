@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
 import { receiptEnvironment, receiptGroup, receiptPhoto } from './fixtures.mjs';
-import { serverRequire } from '../environment.mjs';
+import { aliceBill } from '../groups/fixtures.mjs';
 import { groupSwitcher, openGroupSwitcher, expectSegmentSlide } from '../ui.mjs';
 
 export const scenarios = [
@@ -42,7 +42,7 @@ async function scanRetry(env) {
   await method.getByRole("radio", { name: "By amount" }).check();
   await alice.getByLabel("Total to split", { exact: true }).fill("20");
   await method.getByRole("radio", { name: "By item" }).check();
-  const temporaryPhoto = await serverRequire("sharp")({ create: { width: 20, height: 30, channels: 3, background: "red" } }).png().toBuffer();
+  const temporaryPhoto = await receiptPhoto(20, 30, "red");
   await alice.getByLabel("Choose a receipt image").setInputFiles({ name: "discard.png", mimeType: "image/png", buffer: temporaryPhoto });
   await alice.getByRole("button", { name: "Use this photo", exact: true }).click();
   await expect(alice.getByRole("img", { name: "Original cropped receipt" })).toBeVisible();
@@ -96,9 +96,7 @@ async function scanRetry(env) {
 async function receiptCrop(env) {
   const { api } = env;
   const { group, groupRoute, alice } = await receiptGroup(env);
-  const cropPhoto = await serverRequire("sharp")({
-    create: { width: 400, height: 800, channels: 3, background: "#f8f8f2" },
-  }).png().toBuffer();
+  const cropPhoto = await receiptPhoto(400, 800);
   const cropDialog = () => alice.getByRole("dialog", { name: "Just the receipt" });
   const croppedReceipt = () => alice.getByRole("img", { name: "Original cropped receipt" });
   async function openCrop() {
@@ -316,14 +314,15 @@ async function manualSplitFallback(env) {
 }
 
 async function newBillLateRouteEvent(env) {
-  const { newBillRoute, alice } = await receiptGroup(env);
-  // Returning to the tab re-renders the page; the new route's hashchange event comes later.
-  await alice.evaluate(async hash => {
+  const { group, memberIds, newBillRoute, alice } = await receiptGroup(env);
+  // Make the old page render fresh data while the new route's hashchange is still pending.
+  await alice.evaluate(hash => {
     history.pushState(null, '', hash);
     window.dispatchEvent(new Event('focus'));
-    await new Promise(resolve => setTimeout(resolve, 500));
-    window.dispatchEvent(new HashChangeEvent('hashchange'));
   }, new URL(newBillRoute).hash);
+  await aliceBill(env, group.id, 'Before hashchange', 100, [memberIds.Alice, memberIds.Bob]);
+  await expect(alice.getByRole('region', { name: 'Open bills', exact: true })).toContainText('Before hashchange');
+  await alice.evaluate(() => window.dispatchEvent(new HashChangeEvent('hashchange')));
   await alice.getByRole('button', { name: 'Type the items in', exact: true }).click();
   await expect(alice.getByRole('heading', { name: 'Check your items' })).toBeVisible();
 }

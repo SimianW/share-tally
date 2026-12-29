@@ -31,6 +31,13 @@ export function pressedChoice(choices: PortionChoice[], totalCents: number | nul
   return null;
 }
 
+/**
+ * Whether shares this far over the total keep the bill open, by the server's completion rule: up
+ * to 5 cents goes to the initiator, whose own cost cannot drop below zero.
+ */
+export const overBlocksCompletion = (overCents: number, initiatorCents: number) =>
+  overCents > 5 || overCents > initiatorCents;
+
 /** A typed amount in cents, or null when it is empty or not a valid CAD amount. */
 export function parseCents(value: string): number | null {
   if (!value.trim()) return null;

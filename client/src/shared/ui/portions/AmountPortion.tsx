@@ -4,7 +4,7 @@ import { money } from "../../money";
 import { type Bill } from "@share-tally/domain/contracts/bills";
 import { cost, zero } from "../../fractions";
 import { fraction, type Fraction } from '@share-tally/domain/fractions';
-import { amountChoices, parseCents, portionText, pressedChoice } from "./amount-portion";
+import { amountChoices, overBlocksCompletion, parseCents, portionText, pressedChoice } from "./amount-portion";
 import { amountText } from "../../money";
 import { PortionCard, PortionChoices } from "./PortionPicker";
 
@@ -12,14 +12,16 @@ type Participant = Bill["participants"][number];
 
 /**
  * A By amount share input: the YOUR SHARE card, whose figure is the amount field, and the
- * portion choices that fill it in. Shares over the total only warn; a share over the total
- * itself is an error.
+ * portion choices that fill it in. Shares too far over the total only warn; a share over the
+ * total itself is an error.
  */
-export function AmountPortion({ totalCents, count, others, amount, setAmount, custom, setCustom, onPick, inputId, required = false, readOnly = false, busy = false }: {
+export function AmountPortion({ totalCents, count, initiatorId, others, amount, setAmount, custom, setCustom, onPick, inputId, required = false, readOnly = false, busy = false }: {
   /** Null or zero until the total paid is entered. */
   totalCents: number | null;
   /** Everyone on the bill, which sets N in Even · 1/N. */
   count: number;
+  /** The participant who takes a difference of a few cents. */
+  initiatorId: string;
   /** Every other participant and their submitted amount, or null if they have not submitted. */
   others: { person: Participant; cents: number | null }[];
   /** The amount as typed. */
@@ -45,6 +47,8 @@ export function AmountPortion({ totalCents, count, others, amount, setAmount, cu
   const othersCents = others.reduce((sum, other) => sum + (other.cents ?? 0), 0);
   const tooMuch = total !== null && mine !== null && mine > total;
   const over = total === null ? 0 : othersCents + (mine ?? 0) - total;
+  const initiator = others.find((other) => other.person.userId === initiatorId);
+  const blocked = over > 0 && overBlocksCompletion(over, (initiator ? initiator.cents : mine) ?? 0);
   const left = total === null ? 0 : total - othersCents;
   const portion = (cents: number) => total === null ? null : fraction(BigInt(cents), BigInt(total));
   const takeLeft = total !== null && others.some((other) => other.cents !== null) && left > 0 && left !== mine
@@ -64,9 +68,9 @@ export function AmountPortion({ totalCents, count, others, amount, setAmount, cu
     <PortionCard measure="money" totalCents={total} label="YOUR SHARE" figure={figure} caption={caption} captionId={captionId}
       others={others.map(({ person, cents }) => ({ person, fraction: cents === null ? null : portion(cents) }))}
       taken={portion(othersCents) ?? zero} mine={mine === null ? null : portion(mine)}
-      tone={tooMuch ? "over" : over > 0 ? "warn" : null}>
+      tone={tooMuch ? "over" : blocked ? "warn" : null}>
       {tooMuch ? <p className="claim-over-text" role="alert">Your share can't be more than the total paid.</p>
-        : over > 0 && <p className="claim-warn-text" role="status">
+        : blocked && <p className="claim-warn-text" role="status">
           Shares are {money(over)} over the total. The bill can't complete until someone lowers theirs.
         </p>}
       {invalid && <p className="claim-over-text" role="alert">Enter a valid CAD amount, with at most two decimals.</p>}

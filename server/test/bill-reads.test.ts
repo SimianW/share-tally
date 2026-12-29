@@ -9,12 +9,14 @@ import { PostgreSqlContainer, type StartedPostgreSqlContainer } from '@testconta
 import { Pool } from 'pg';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { migrate } from 'drizzle-orm/node-postgres/migrator';
-import type { Bill } from '@share-tally/domain/contracts/bills';
+import { startDatabaseProxy, type DatabaseProxy } from './database-proxy.js';
+import type { Bill, ListedBill } from '@share-tally/domain/contracts/bills';
 import type { GroupLedger, Summary } from '@share-tally/domain/contracts/ledger';
 import type { ListedGroup } from '@share-tally/domain/contracts/groups';
 
 let container: StartedPostgreSqlContainer | undefined;
 let pool: Pool;
+let proxy: DatabaseProxy | undefined;
 let child: ChildProcess | undefined;
 let baseUrl: string;
 
@@ -23,9 +25,10 @@ before(async () => {
   container = await new PostgreSqlContainer('postgres:17.6-alpine').start();
   pool = new Pool({ connectionString: container.getConnectionUri() });
   await migrate(drizzle(pool), { migrationsFolder: './drizzle' });
+  proxy = await startDatabaseProxy(container.getHost(), container.getPort());
   const running = fork(new URL('./server-process.ts', import.meta.url), {
     execArgv: ['--import=tsx'],
-    env: { PATH: process.env.PATH, DATABASE_URL: container.getConnectionUri() },
+    env: { PATH: process.env.PATH, DATABASE_URL: proxy.url(container.getConnectionUri()) },
     stdio: ['ignore', 'inherit', 'inherit', 'ipc'],
   });
   child = running;
@@ -53,7 +56,7 @@ after(async () => {
       try { await exited; } finally { clearTimeout(timer); }
     }
   } finally {
-    try { await pool?.end(); } finally { await container?.stop(); }
+    try { await pool?.end(); } finally { proxy?.close(); await container?.stop(); }
   }
 });
 
@@ -78,7 +81,8 @@ const region = (group: GroupKey, index: number, item: number) => ({
   pageNumber: group === 'A' ? 1 : 2,
   polygon: [index + item + 0.1, 0.2, index + item + 0.3, 0.2, index + item + 0.3, 0.4, index + item + 0.1, 0.4],
 });
-const sentinels = ['PRIVATE_CONTENT', 'PRIVATE_PRODUCT_CODE', 'PRIVATE_PRICE_REGION', 'PRIVATE_CONFIDENCE', 'PRIVATE_TAX_DETAILS', 'PRIVATE_RAW_ANALYSIS'];
+const sentinels = ['PRIVATE_CONTENT', 'PRIVATE_PRODUCT_CODE', 'PRIVATE_PRICE_REGION', 'PRIVATE_CONFIDENCE', 'PRIVATE_TAX_DETAILS', 'PRIVATE_RAW_ANALYSIS', 'PRIVATE_REQUEST_PAYLOAD'];
+const requestPayload = JSON.stringify({ marker: 'PRIVATE_REQUEST_PAYLOAD' });
 const receipt = { subtotalCents: 600, taxCents: 0, discountCents: 0, extraCents: 0, pricesIncludeTax: false, totalCents: 605 };
 
 async function fixture(size: number) {
@@ -100,7 +104,7 @@ async function fixture(size: number) {
   for (let index = 0; index < 2; index++) {
     await pool.query(`INSERT INTO bills (id,group_id,initiator_id,request_id,request_payload,title,purchase_date,total_cents,mode,created_at,completed_at,adjustment_cents)
       VALUES ($1,$2,$3,$4,$5,$6,'2025-01-01',300,'manual',$7,$8,$9)`,
-      [manualId(index), groups.A, users.alice, uuid(10, index + 1), '{}', `Manual ${index}`, createdAt, index === 0 ? confirmedAt : null, index === 0 ? 0 : null]);
+      [manualId(index), groups.A, users.alice, uuid(10, index + 1), requestPayload, `Manual ${index}`, createdAt, index === 0 ? confirmedAt : null, index === 0 ? 0 : null]);
     for (const [user, amount] of [[users.alice, 100], [users.bob, 200], [users.carol, 0]] as const) {
       await pool.query('INSERT INTO bill_shares (bill_id,user_id,amount_cents,confirmed_at) VALUES ($1,$2,$3,$4)',
         [manualId(index), user, amount, index === 0 ? confirmedAt : null]);
@@ -122,7 +126,7 @@ async function insertItemBill(group: GroupKey, index: number) {
   const canceled = index % 3 === 2;
   await pool.query(`INSERT INTO bills (id,group_id,initiator_id,request_id,request_payload,title,purchase_date,total_cents,mode,created_at,completed_at,adjustment_cents,canceled_at,revision,receipt,frozen_tax_base_cents,frozen_discount_base_cents,frozen_extra_base_cents)
     VALUES ($1,$2,$3,$4,$5,$6,'2025-01-01',605,'items',$7,$8,$9,$10,7,$11,0,600,600)`,
-    [billId(group, index), groups[group], group === 'A' ? users.alice : users.bob, uuid(group === 'A' ? 13 : 14, index + 1), '{}', `${group} item bill ${index}`, createdAt, complete ? confirmedAt : null, complete ? 5 : null, canceled ? confirmedAt : null, JSON.stringify(receipt)]);
+    [billId(group, index), groups[group], group === 'A' ? users.alice : users.bob, uuid(group === 'A' ? 13 : 14, index + 1), requestPayload, `${group} item bill ${index}`, createdAt, complete ? confirmedAt : null, complete ? 5 : null, canceled ? confirmedAt : null, JSON.stringify(receipt)]);
   // Insertion order differs from position order; equal positions test the id tie-break.
   for (const item of [2, 0, 1]) {
     const cost = [120, 180, 300][item]!;
@@ -181,8 +185,8 @@ async function get(path: string, token = 'alice-token', counted = true) {
   return { text, queries: header === null ? null : Number(header) };
 }
 
-type GroupBills = { bills: Bill[]; ledger: GroupLedger; summary: Summary; repayments: { id: string; status: string }[] };
-function assertItemBill(bill: Bill, group: GroupKey, index: number) {
+type GroupBills = { bills: ListedBill[]; ledger: GroupLedger; summary: Summary; repayments: { id: string; status: string }[] };
+function assertListedBill(bill: ListedBill, group: GroupKey, index: number) {
   assert.equal(bill.id, billId(group, index));
   assert.equal(bill.groupId, groups[group]);
   assert.equal(bill.mode, 'items');
@@ -190,6 +194,15 @@ function assertItemBill(bill: Bill, group: GroupKey, index: number) {
   assert.equal(bill.completedAt, index % 3 === 0 ? confirmedAt : null);
   assert.equal(bill.canceledAt, index % 3 === 2 ? confirmedAt : null);
   assert.equal(bill.adjustmentCents, index % 3 === 0 ? 5 : null);
+  assert.deepEqual(bill.participants.map(p => ({ userId: p.userId, amountCents: p.amountCents, confirmedAt: p.confirmedAt, isCurrentUser: p.isCurrentUser })),
+    members(group).map(userId => ({ userId, amountCents: index % 3 === 0 ? (userId === users.alice ? 200 : userId === users.bob ? 400 : 0) : (userId === users.alice ? 40 : null), confirmedAt: index % 3 === 0 ? confirmedAt : null, isCurrentUser: userId === users.alice })));
+  assert.equal(bill.submittedCents, index % 3 === 0 ? 600 : 40);
+  assert.equal(bill.differenceCents, index % 3 === 0 ? 5 : 565);
+  assert.equal(bill.confirmedCount, index % 3 === 0 ? members(group).length : 0);
+}
+
+function assertItemBill(bill: Bill, group: GroupKey, index: number) {
+  assertListedBill(bill, group, index);
   assert.deepEqual(bill.items?.map(item => item.id), [1, 2, 0].map(item => itemId(group, index, item)));
   for (const item of [0, 1, 2]) {
     const actual: NonNullable<Bill['items']>[number] = bill.items!.find(row => row.id === itemId(group, index, item))!;
@@ -212,11 +225,29 @@ function assertItemBill(bill: Bill, group: GroupKey, index: number) {
     draftId: draftId(group, index), expiresAt: index % 3 === 0 ? expiresAt : expiredAt,
     expired: index % 3 === 1, ...(index % 3 === 0 ? { pages } : {}),
   });
-  assert.deepEqual(bill.participants.map(p => ({ userId: p.userId, amountCents: p.amountCents, confirmedAt: p.confirmedAt, isCurrentUser: p.isCurrentUser })),
-    members(group).map(userId => ({ userId, amountCents: index % 3 === 0 ? (userId === users.alice ? 200 : userId === users.bob ? 400 : 0) : (userId === users.alice ? 40 : null), confirmedAt: index % 3 === 0 ? confirmedAt : null, isCurrentUser: userId === users.alice })));
-  assert.equal(bill.submittedCents, index % 3 === 0 ? 600 : 40);
-  assert.equal(bill.differenceCents, index % 3 === 0 ? 5 : 565);
-  assert.equal(bill.confirmedCount, index % 3 === 0 ? members(group).length : 0);
+}
+
+// Bill, item, claim itemId, photo draftId, regions and ledger/repayment IDs
+// are all independently group-specific, not just the top-level bill filter.
+function assertNothingFrom(other: GroupKey, count: number, text: string) {
+  assert.ok(!text.includes(groups[other]));
+  assert.ok(!text.includes(`${other} item`));
+  for (let index = 0; index < count; index++) {
+    assert.ok(!text.includes(billId(other, index)));
+    assert.ok(!text.includes(draftId(other, index)));
+    for (const item of [0, 1, 2]) assert.ok(!text.includes(itemId(other, index, item)));
+  }
+}
+
+// A group's list leaves items, claims and the receipt photo to GET /bills/:id.
+function assertNoItemDetails(list: GroupBills, group: GroupKey, count: number) {
+  for (const bill of list.bills) for (const field of ['items', 'photo']) assert.ok(!(field in bill), `listed bill has ${field}`);
+  const text = JSON.stringify(list);
+  assert.ok(!text.includes('PRINTED '));
+  for (let index = 0; index < count; index++) {
+    assert.ok(!text.includes(draftId(group, index)));
+    for (const item of [0, 1, 2]) assert.ok(!text.includes(itemId(group, index, item)));
+  }
 }
 
 const sizes = [1, 10, 100] as const;
@@ -226,10 +257,10 @@ const endpoints = {
 };
 type Endpoint = keyof typeof endpoints;
 type Measurement = { size: number; endpoint: Endpoint; queries: number; medianMs: number };
-const measurements: Measurement[] = [];
 
-for (const size of sizes) {
-  test(`${size} item bills preserve HTTP details, isolation and accounting; measure read costs`, async t => {
+test('read query counts stay fixed across 1, 10 and 100 item bills', async t => {
+  const measurements: Measurement[] = [];
+  for (const size of sizes) await t.test(`${size} item bills preserve HTTP details, isolation and accounting; measure read costs`, async t => {
     await fixture(size);
     assert.ok((await get('/groups')).queries! > 0, 'counter observes actual pg queries');
     await get('/groups', 'alice-token', false);
@@ -239,37 +270,32 @@ for (const size of sizes) {
     assert.deepEqual(groupB.bills.map(bill => bill.id), [billId('B', 0), billId('B', 1), billId('B', 2)]);
     for (const [group, result] of [['A', groupA], ['B', groupB]] as const) {
       const other: GroupKey = group === 'A' ? 'B' : 'A';
-      const text = JSON.stringify(result);
-      // Bill, item, claim itemId, photo draftId, regions and ledger/repayment IDs
-      // are all independently group-specific, not just the top-level bill filter.
-      assert.ok(!text.includes(groups[other]));
-      assert.ok(!text.includes(`${other} item`));
-      for (let index = 0; index < (other === 'A' ? size : 3); index++) {
-        assert.ok(!text.includes(billId(other, index)));
-        assert.ok(!text.includes(draftId(other, index)));
-        for (const item of [0, 1, 2]) assert.ok(!text.includes(itemId(other, index, item)));
-      }
+      const otherCount = other === 'A' ? size : 3;
+      assertNothingFrom(other, otherCount, JSON.stringify(result));
       const count = group === 'A' ? size : 3;
+      assertNoItemDetails(result, group, count);
+      // Every bill's own read, covering live, expired and missing photos.
       for (let index = 0; index < count; index++) {
-        assertItemBill(result.bills.find(bill => bill.id === billId(group, index))!, group, index);
-      }
-      // Exercise single reads independently for live, expired and missing photos.
-      for (let index = 0; index < Math.min(count, 3); index++) {
-        const single = JSON.parse((await get(`/bills/${billId(group, index)}`)).text) as { bill: Bill };
-        assertItemBill(single.bill, group, index);
-        assert.deepEqual(single.bill, result.bills.find(bill => bill.id === single.bill.id));
+        const listed = result.bills.find(bill => bill.id === billId(group, index))!;
+        assertListedBill(listed, group, index);
+        const { text } = await get(`/bills/${billId(group, index)}`);
+        assertNothingFrom(other, otherCount, text);
+        const { bill } = JSON.parse(text) as { bill: Bill };
+        assertItemBill(bill, group, index);
+        const { items: _items, photo: _photo, ...rest } = bill;
+        assert.deepEqual(rest, listed, 'both reads agree on everything but the item details');
       }
     }
     for (const index of [0, 1]) {
       const manual = groupA.bills.find(bill => bill.id === manualId(index))!;
       assert.equal(manual.mode, 'manual');
       assert.equal(manual.totalCents, 300);
-      assert.equal(manual.items, undefined);
-      assert.equal(manual.photo, undefined);
       assert.deepEqual(manual.participants.map(p => p.amountCents), [100, 200, 0]);
       assert.equal(manual.completedAt, index === 0 ? confirmedAt : null);
       assert.equal(manual.adjustmentCents, index === 0 ? 0 : null);
       const single = JSON.parse((await get(`/bills/${manual.id}`)).text) as { bill: Bill };
+      assert.equal(single.bill.items, undefined);
+      assert.equal(single.bill.photo, undefined);
       assert.deepEqual(single.bill, manual);
     }
     const netA = { 1: 550, 10: 1750, 100: 13750 }[size];
@@ -318,9 +344,7 @@ for (const size of sizes) {
       t.diagnostic(`${size} ${endpoint}: ${warm.queries} queries; median ${medianMs.toFixed(2)} ms (7 requests)`);
     }
   });
-}
 
-test('read query counts stay fixed across 1, 10 and 100 item bills', async t => {
   console.log('Bill read measurements (endpoint | items | queries | median ms)');
   for (const row of measurements) console.log(`${row.endpoint.padEnd(8)} | ${String(row.size).padStart(3)} | ${String(row.queries).padStart(3)} | ${row.medianMs.toFixed(2)}`);
   assert.equal(measurements.length, sizes.length * Object.keys(endpoints).length, 'all fixtures completed');
@@ -331,5 +355,14 @@ test('read query counts stay fixed across 1, 10 and 100 item bills', async t => 
       assert.deepEqual(counts, [counts[0], counts[0], counts[0]], `${endpoint}: query count must not grow with item bills`);
       assert.ok(counts[0]! > 0 && counts[0]! <= 15, `${endpoint}: bounded nonzero count`);
     });
+  }
+});
+
+test('bill reads leave the creation request in the database', async () => {
+  await fixture(1);
+  for (const [path, title] of [[endpoints.bills, 'A item bill 0'], [endpoints.single, 'A item bill 0'], [`/bills/${manualId(0)}`, 'Manual 0']] as const) {
+    const bytes = await proxy!.receivedDuring(() => get(path));
+    assert.ok(bytes.includes(title), `${path} reads the bill through the proxy`);
+    assert.ok(!bytes.includes('PRIVATE_REQUEST_PAYLOAD'), `${path} fetched the creation request`);
   }
 });

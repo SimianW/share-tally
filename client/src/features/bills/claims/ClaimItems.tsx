@@ -425,8 +425,8 @@ export function ClaimItems({ bill, picks, review, change, acknowledge, dismissRe
           </span>
           <strong>{money(active.finalCents)} final</strong>
         </div>
-        {bill.photo && page && region && region.pageNumber === 1 && <ReceiptLinePhoto id={bill.photo.draftId} version={0} page={page} polygon={region.polygon} subject={active.name}
-          fallback={<ReceiptPhoto id={bill.photo.draftId} subject={active.name} />} />}
+        {bill.photo && page && region && region.pageNumber === 1 && <ReceiptLinePhoto id={bill.photo.draftId} version={bill.photo.expiresAt} page={page} polygon={region.polygon} subject={active.name}
+          fallback={<ReceiptPhoto id={bill.photo.draftId} version={bill.photo.expiresAt} subject={active.name} />} />}
         {reviewing && own ? <div className="claim-options">
           <strong className="claim-availability">{availability(picks[active.id].room)}</strong>
           <ClaimPortion item={active} participants={bill.participants} ownId={own.userId} mine={picks[active.id].selected}
@@ -451,7 +451,7 @@ export function ClaimItems({ bill, picks, review, change, acknowledge, dismissRe
               </dl>}
         </details>
         <div className="receipt-original-text"><span className="eyebrow">ON THE RECEIPT</span><p>{active.originalText || "Manually added item"}</p></div>
-        {bill.photo && !(page && region?.pageNumber === 1) && <ReceiptPhoto id={bill.photo.draftId} expired={bill.photo.expired} subject={active.name} />}
+        {bill.photo && !(page && region?.pageNumber === 1) && <ReceiptPhoto id={bill.photo.draftId} version={bill.photo.expiresAt} expired={bill.photo.expired} subject={active.name} />}
         {!reviewing && <Button onClick={closeItem}>Done</Button>}
       </div>
       {reviewing && (blockers.length > 0 || (opened?.id === active.id && opened.attention)) && (() => {

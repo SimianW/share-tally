@@ -3,15 +3,16 @@
 import { randomUUID } from 'node:crypto';
 
 // Alice's group, joined by Bob and Carol in that order.
-export async function costcoFriends(env, { name = 'Costco friends' } = {}) {
+export async function costcoFriends(env, { name = 'Costco friends', icon = { type: 'unicode', value: '👨‍👩‍👧‍👦' } } = {}) {
   const { api, base } = env;
-  const { group } = await api('/groups', 'alice-token', 'POST', { name, icon: { type: 'unicode', value: '👨‍👩‍👧‍👦' } });
+  const { group } = await api('/groups', 'alice-token', 'POST', { name, icon });
   const invitation = await api(`/groups/${group.id}/invitation`);
   const invitationToken = invitation.path.split('/').at(-1);
   for (const token of ['bob-token', 'carol-token']) await api('/groups/join', token, 'POST', { token: invitationToken });
-  const ids = Object.fromEntries((await api(`/groups/${group.id}`)).group.members.map(member => [member.displayName, member.id]));
+  const members = (await api(`/groups/${group.id}`)).group.members;
+  const ids = Object.fromEntries(members.map(member => [member.displayName, member.id]));
   return {
-    group, ids, invitationToken,
+    group, ids, members, invitationToken,
     // The members dialog over the group page.
     groupUrl: `${base}#/groups/${group.id}`,
     billsUrl: `${base}#/group-bills/${group.id}`,

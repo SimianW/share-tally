@@ -2,24 +2,20 @@
 // Clicks and assertions stay in the scenarios.
 import { randomUUID } from 'node:crypto';
 import { expect } from '@playwright/test';
+import { costcoFriends } from '../groups/fixtures.mjs';
 import { serverRequire } from '../environment.mjs';
 
 // Non-loopback HTTP reproduces the remote development browser's security context.
 export const receiptEnvironment = { remoteHost: 'receipt.test' };
 
-// Alice's "Receipt friends" group with Bob and Carol, and Alice's desktop page on it.
+export function receiptFriends(env) {
+  return costcoFriends(env, { name: 'Receipt friends', icon: { type: 'unicode', value: '🛒' } });
+}
+
+// Alice's desktop page with the group loaded.
 export async function receiptGroup(env) {
   const { api, base } = env;
-  const { group } = await api('/groups', 'alice-token', 'POST', {
-    name: 'Receipt friends',
-    icon: { type: 'unicode', value: '🛒' },
-  });
-  const invitation = await api(`/groups/${group.id}/invitation`);
-  for (const token of ['bob-token', 'carol-token'])
-    await api('/groups/join', token, 'POST', { token: invitation.path.split('/').at(-1) });
-  const members = (await api(`/groups/${group.id}`)).group.members;
-  const memberIds = Object.fromEntries(members.map(member => [member.displayName, member.id]));
-  const groupRoute = `${base}#/group-bills/${group.id}`;
+  const { group, members, ids: memberIds, billsUrl: groupRoute } = await receiptFriends(env);
   const newBillRoute = `${base}#/new-bill/${group.id}`;
   const alice = await env.pageFor('alice-token', { width: 1280, height: 1000 });
   await alice.goto(groupRoute);

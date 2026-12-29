@@ -3,10 +3,11 @@
 import assert from 'node:assert/strict';
 import { expect } from '@playwright/test';
 import { screenshots as screenshotDir } from '../environment.mjs';
+import { costcoFriends } from './fixtures.mjs';
 import { splitByAmount, splitMethod } from '../ui.mjs';
 
 export const scenarios = [
-  { name: 'amount-portion', run: ({ pageFor, base, api }) => checkAmountPortion(pageFor, base, api, (page, name) =>
+  { name: 'amount-portion', run: env => checkAmountPortion(env, (page, name) =>
     page.screenshot({ path: `${screenshotDir}/${name}-${page.viewportSize().width > 700 ? 'desktop' : 'mobile'}.png`, fullPage: true, animations: 'disabled' })) },
 ];
 
@@ -18,11 +19,9 @@ const pressedNames = page => choices(page).locator('[aria-pressed="true"]').eval
 const card = page => page.locator('.amount-portion .claim-portion');
 const totalPaid = page => page.getByLabel('Total paid (CAD)', { exact: true });
 
-async function checkAmountPortion(pageFor, base, api, screenshots) {
-  const { group } = await api('/groups', 'alice-token', 'POST', { name: 'Portion friends', icon: { type: 'unicode', value: '🍕' } });
-  const invitation = await api(`/groups/${group.id}/invitation`);
-  for (const token of ['bob-token', 'carol-token']) await api('/groups/join', token, 'POST', { token: invitation.path.split('/').at(-1) });
-  const ids = Object.fromEntries((await api(`/groups/${group.id}`)).group.members.map(member => [member.displayName, member.id]));
+async function checkAmountPortion(env, screenshots) {
+  const { pageFor, base, api } = env;
+  const { group, ids } = await costcoFriends(env, { name: 'Portion friends', icon: { type: 'unicode', value: '🍕' } });
   const amounts = async billId => Object.fromEntries((await api(`/bills/${billId}`)).bill.participants.map(p => [p.displayName, p.amountCents]));
 
   // Setup covers only the bill, not the initiator's share.
@@ -109,6 +108,29 @@ async function checkAmountPortion(pageFor, base, api, screenshots) {
   await carol.getByRole('button', { name: 'Submit and confirm my share' }).click();
   await expect(carol.getByRole('region', { name: 'Bill summary', exact: true }).getByText('Complete', { exact: true })).toBeVisible();
   assert.deepEqual(await amounts(billId), { Alice: 3333, Bob: 3333, Carol: 3334 });
+
+  // Even shares of $20.00 round up to one cent over. The bill still completes, so nothing warns.
+  const { bill: even } = await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
+    requestId: crypto.randomUUID(), title: 'Rounded up', purchaseDate: '2026-01-01',
+    timeZone: 'America/Toronto', notes: '', totalCents: 2000,
+    participantIds: [ids.Alice, ids.Bob, ids.Carol],
+  });
+  await api(`/bills/${even.id}/share`, 'bob-token', 'POST', { revision: 1, expectedAmountCents: null, amountCents: 667 });
+  await carol.goto(`${base}#/bills/${even.id}`);
+  // Until Alice, who takes the difference, has a share, a cent over would leave the bill incomplete.
+  await shareInput(carol).fill('13.34');
+  await expect(card(carol).getByRole('status')).toContainText('Shares are $0.01 over the total.');
+  await api(`/bills/${even.id}/share`, 'alice-token', 'POST', { revision: 1, expectedAmountCents: null, amountCents: 667 });
+  await expect(card(carol)).toContainText('Alice · $6.67');
+  await choice(carol, 'Even · 1/3 · $6.67').click();
+  await expect(card(carol)).toContainText('You · $6.67');
+  await expect(card(carol).getByRole('status')).toHaveCount(0);
+  await shareInput(carol).fill('6.72');
+  await expect(card(carol).getByRole('status')).toContainText('Shares are $0.06 over the total.');
+  await choice(carol, 'Even · 1/3 · $6.67').click();
+  await carol.getByRole('button', { name: 'Submit and confirm my share' }).click();
+  await expect(carol.getByRole('region', { name: 'Bill summary', exact: true }).getByText('Complete', { exact: true })).toBeVisible();
+  await expect(card(carol).getByRole('status')).toHaveCount(0);
 
   // Shares over the total only warn; a share over the total itself is still blocked.
   const { bill: over } = await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {

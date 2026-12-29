@@ -20,6 +20,9 @@ volumes:
   - name: deployment
     host:
       path: /opt/repo/share-tally
+  - name: browser-gate-passes
+    host:
+      path: /var/lib/share-tally/browser-gate-passes
 
 steps:
   - name: test-and-build
@@ -31,16 +34,22 @@ steps:
       - sh deploy/check.sh
 
   # Release gate: a failing browser scenario stops publish and deploy. Runs
-  # for trusted pushes only, never for pull_request events. Every push to main
-  # runs it; other branches skip it when only documentation changed since main.
+  # for trusted pushes only, never for pull_request events. Main skips it when
+  # the same source passed it recently, usually on the branch before the merge;
+  # other branches skip it when only documentation changed since main.
   - name: browser-tests
     image: docker:27-cli
     volumes:
       - name: docker-socket
         path: /var/run/docker.sock
+      - name: browser-gate-passes
+        path: /browser-gate-passes
+    environment:
+      BROWSER_GATE_PASSES: /browser-gate-passes
     commands:
       - if sh deploy/browser-gate-skippable.sh; then exit 0; fi
       - sh deploy/browser-check.sh
+      - sh deploy/browser-gate-passed.sh
     when:
       event: [push]
 

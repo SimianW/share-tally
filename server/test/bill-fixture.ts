@@ -261,12 +261,6 @@ export async function modelControl(message: string, expected: string) {
   assert.equal((await response)[0], expected);
 }
 
-export async function releaseHeldModel() {
-  const release = once(child!, 'message');
-  child!.send('release-model');
-  assert.equal((await release)[0], 'model-released');
-}
-
 export async function scannedDraft() {
   const { group, draft } = await setup(false);
   const { requestId: _requestId, ...fields } = draft;
@@ -305,7 +299,7 @@ export async function interruptCompletion(answerAfterMs = 0, outage: 'refusing' 
   const events = () => watching.frames.filter(frame => frame.includes('event: changed')).length;
   const eventsBefore = events();
   proxy!.set(outage);
-  await releaseHeldModel();
+  await modelControl('release-model', 'model-released');
   // Long enough for the first write and a retry to fail.
   await new Promise(resolve => setTimeout(resolve, 2_500));
   const row = async () => (await pool.query('SELECT processing_status, revision FROM receipt_drafts WHERE id = $1', [id])).rows[0];

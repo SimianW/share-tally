@@ -10,7 +10,16 @@ import { promisify } from 'node:util';
 import { clientRoot, startEnvironment } from './environment.mjs';
 
 const run = promisify(execFile);
-const containerExists = id => run('docker', ['inspect', id]).then(() => true, () => false);
+async function containerExists(id) {
+  try {
+    await run('docker', ['container', 'inspect', id]);
+    return true;
+  } catch (error) {
+    if (/no such container:/i.test(error.stderr)) return false;
+    throw error;
+  }
+}
+
 function processExists(pid) {
   try { process.kill(pid, 0); return true; } catch (error) { return error.code !== 'ESRCH'; }
 }

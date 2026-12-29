@@ -1,17 +1,20 @@
-// Runs browser scenarios one at a time, each in its own environment.
+// Runs browser scenarios in fresh environments. --parallel enables isolated workers.
 //   node test/browser/run.mjs groups                  every groups scenario
 //   node test/browser/run.mjs draft-save-and-recovery one scenario, by name
 //   node test/browser/run.mjs --all                   every scenario of every suite
+//   node test/browser/run.mjs --all --parallel        release gate
 //   node test/browser/run.mjs --list                  every scenario name
 // A failing scenario does not stop the ones after it; the run fails at the end.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { holdHeavyCheckLock } from '../../../scripts/heavy-lock.mjs';
 import { screenshots, startEnvironment } from './environment.mjs';
+import { assignments, runParallel } from './parallel.mjs';
 import { selectScenarios } from './selection.mjs';
 import { suites } from './suites.mjs';
 
-const args = process.argv.slice(2);
+const parallel = process.argv.includes('--parallel');
+const args = process.argv.slice(2).filter(arg => arg !== '--parallel');
 if (args.includes('--list') || args.length === 0) {
   for (const [suite, scenarios] of Object.entries(suites)) console.log(`${suite}:\n${scenarios.map(({ name }) => `  ${name}`).join('\n')}`);
   process.exit(args.length === 0 ? 2 : 0);
@@ -23,11 +26,17 @@ if (unknown.length) {
 }
 // Scenarios queue behind other heavy checks on this host; listing does not.
 holdHeavyCheckLock();
+if (parallel) {
+  summarize(await runParallel(selected, 3));
+  process.exit(process.exitCode ?? 0);
+}
+const worker = process.send && process.env.SHARE_TALLY_BROWSER_WORKER;
 
 let active, starting, interrupted = false;
 // After a signal the handler owns shutdown; the scenario loop waits for it to exit the process.
 const awaitShutdown = () => new Promise(() => {});
-for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, async () => {
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, async () => {
+  if (interrupted) return;
   interrupted = true;
   console.error(`\n${signal}: disposing the running scenario's environment.`);
   // An environment still starting is disposed once it is up; a failed start disposes itself.
@@ -45,7 +54,7 @@ for (const event of ['unhandledRejection', 'uncaughtException']) process.on(even
 });
 
 const failed = [];
-for (const scenario of selected) {
+for await (const scenario of worker ? assignments(selected, failed) : selected) {
   const label = `${scenario.suite}/${scenario.name}`;
   console.log(`\n▶ ${label}`);
   const started = Date.now();
@@ -73,10 +82,14 @@ for (const scenario of selected) {
     }
   }
 }
-console.log(`\n${selected.length - failed.length} of ${selected.length} browser scenarios passed.`);
-if (failed.length) {
-  console.error(`Failed: ${failed.join(', ')}`);
-  process.exit(1);
+if (!worker) summarize(failed);
+
+function summarize(failures) {
+  console.log(`\n${selected.length - failures.length} of ${selected.length} browser scenarios passed.`);
+  if (failures.length) {
+    console.error(`Failed: ${failures.join(', ')}`);
+    process.exit(1);
+  }
 }
 
 // Keeps a screenshot and the visible text of every open page under test-results/failures/<scenario>/.

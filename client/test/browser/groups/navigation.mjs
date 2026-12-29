@@ -1,6 +1,5 @@
 // Navigation scenarios: moving between Home, groups and accounts.
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
 import { expect } from '@playwright/test';
 import { screenshots } from '../environment.mjs';
 import { costcoFriends, weekendGroceries } from './fixtures.mjs';
@@ -19,7 +18,6 @@ async function navigationAndAccountIsolation(env) {
   const alice = await pageFor('alice-token', { width: 1280, height: 900 });
   await alice.goto(base);
   const bob = await pageFor('bob-token', { width: 390, height: 844 });
-  const carol = await pageFor('carol-token', { width: 1280, height: 900 });
   // Group navigation opens finances directly and survives reloads.
   await alice.getByRole('button', { name: 'New group', exact: true }).click();
   await alice.getByLabel('Group name').fill('Apartment');
@@ -34,16 +32,14 @@ async function navigationAndAccountIsolation(env) {
   await checkNavigation(alice, pageFor);
   await alice.reload();
   await expect(groupNet(alice)).toContainText('$59.97');
-  const selectedBillsPattern = '**/api/groups/' + alice.url().split('/').pop() + '/bills';
-  await alice.route(selectedBillsPattern, route => route.fulfill({ status: 503, contentType: 'application/json', body: JSON.stringify({ error: 'Temporarily unavailable' }) }));
   await expect(alice.getByRole('button', { name: 'Refresh bills', exact: true })).toHaveCount(0);
-  await alice.evaluate(() => window.dispatchEvent(new Event('online')));
-  await expect(alice.getByRole('alert')).toContainText('Displayed data may be out of date');
-  await expect(groupNet(alice)).toContainText('$59.97');
-  await alice.unroute(selectedBillsPattern);
-  // The visible group recovers through automatic snapshot retry without reconnecting.
-  await expect(alice.getByRole('alert')).toHaveCount(0, { timeout: 20_000 });
-  await expect(groupNet(alice)).toContainText('$59.97', { timeout: 20_000 });
+  // The skip link moves focus past the top bar and stays on the page.
+  const skipLink = alice.getByRole('link', { name: 'Skip to content', exact: true });
+  const groupPage = alice.url();
+  await skipLink.focus();
+  await alice.keyboard.press('Enter');
+  await expect(alice.locator('#main-content')).toBeFocused();
+  await expect(alice).toHaveURL(groupPage);
   await expect(groupNet(alice)).toContainText('$59.97');
   const newBillButton = alice.getByRole('button', { name: 'New bill', exact: true });
   const membersButton = alice.getByRole('button', { name: 'Members & invites', exact: true });
@@ -68,7 +64,6 @@ async function navigationAndAccountIsolation(env) {
   await alice.setViewportSize({ width: 1280, height: 900 });
   await alice.goto(groupUrl);
   await bob.goto(groupUrl);
-  await carol.goto(groupUrl);
   await bob.reload();
   await expect(bob.getByRole('dialog')).toContainText('3 members');
   await bob.getByRole('button', { name: 'Close dialog' }).click();
@@ -78,10 +73,7 @@ async function navigationAndAccountIsolation(env) {
   await expect(bob.getByText('Costco friends')).toHaveCount(0);
   await alice.reload();
   await expect(alice.getByRole('dialog')).toContainText('3 members');
-  await mkdir(`${screenshots}`, { recursive: true });
   await alice.screenshot({ path: `${screenshots}/groups-desktop.png`, fullPage: true });
-  await carol.setViewportSize({ width: 390, height: 844 });
-  await carol.screenshot({ path: `${screenshots}/groups-mobile.png`, fullPage: true });
 }
 
 // Home actions: refresh, direct repayment review, loading and failure states, stale links and account isolation.
@@ -294,6 +286,7 @@ async function checkNavigation(page, pageFor) {
 
   assert.ok((await page.evaluate(() => window.recoveryFlashes)).length > 0, 'Failed required snapshots are visibly stale');
   await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(groupNet(page)).toContainText('$59.97');
   await page.evaluate(() => window.recoveryObserver.disconnect());
 
   const fresh = await pageFor('alice-token', { width: 390, height: 844 });
@@ -351,7 +344,6 @@ async function checkGroupSwitcher(page, label) {
   const option = name => listbox.getByRole('option', { name, exact: true });
   const options = listbox.getByRole('option');
   await expect(groupNet(page)).toContainText('$59.97');
-  await expect(page.getByRole('navigation', { name: 'Groups', exact: true })).toHaveCount(0);
   assert.equal(await page.evaluate(() => {
     const main = document.querySelector('#main-content');
     const style = getComputedStyle(main);
@@ -486,9 +478,6 @@ async function checkTopBar(page, label) {
   const banner = page.getByRole('banner');
   const menuButton = banner.getByRole('button', { name: 'Account menu', exact: true });
   const menu = page.getByRole('menu', { name: 'Account menu', exact: true });
-  await expect(page.locator('aside')).toHaveCount(0);
-  await expect(page.getByRole('navigation', { name: 'Main navigation', exact: true })).toHaveCount(0);
-  for (const name of ['Overview', 'My groups']) await expect(page.getByRole('button', { name, exact: true })).toHaveCount(0);
   await assertNoHorizontalOverflow(page, `${label} group page`);
 
   await banner.getByRole('link', { name: 'ShareTally home', exact: true }).click();

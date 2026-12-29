@@ -64,7 +64,7 @@ export function ReceiptSourceStep({
           { value: "manual", content: <><Divide aria-hidden="true" /> By amount</> },
         ]}
       />
-      <BillFileImport draft={draft.data} apply={importBill} typeItems={() => { update({ mode: "items" }); setStep(1); }} />
+      <BillFileImport draft={draft} apply={importBill} typeItems={() => { update({ mode: "items" }); setStep(1); }} />
       {/* Each panel enters from the side of the option that shows it. */}
       <motion.div
         key={mode}
@@ -137,7 +137,7 @@ function ItemSource({
         {draft.photo && (
           <ReceiptPhoto
             id={draft.id}
-            version={draft.revision}
+            version={draft.photo.expiresAt}
             localPhoto={draft.pendingPhoto ?? undefined}
             expired={draft.photo.expired}
           />

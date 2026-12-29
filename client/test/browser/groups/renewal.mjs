@@ -8,6 +8,7 @@ import { groupNet } from '../ui.mjs';
 export const scenarios = [{ name: 'shared-sse-renewal', run: sharedRenewal }];
 
 async function sharedRenewal(env) {
+  await env.waitForServer('stream-lifetime-set', { streamLifetimeMs: 12_000 });
   const { group } = await costcoFriends(env);
   const page = await env.pageFor('alice-token', { width: 1280, height: 900 });
   const streams = [];
@@ -18,6 +19,7 @@ async function sharedRenewal(env) {
   await page.getByRole('button', { name: 'Members & invites', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('Bob');
   assert.equal(streams.length, 1, 'A late members view joins the existing subscription');
+  await env.waitForServer('stream-lifetime-set', { streamLifetimeMs: null });
   await expect.poll(() => streams.length, { timeout: 28_000 }).toBe(2);
   await expect(page.getByText('Live updates interrupted', { exact: false })).toHaveCount(0);
   const members = (await env.api(`/groups/${group.id}`, 'bob-token')).group.members;
@@ -49,7 +51,9 @@ async function observeStreams(page) {
       try {
         if (state.failures.includes(attempt)) { close(); return new Response(null, { status: 503 }); }
         const response = await original(url, options);
-        if (state.holds[attempt]) await new Promise(resolve => setTimeout(resolve, state.holds[attempt]));
+        const hold = state.holds[attempt];
+        if (typeof hold === 'number') await new Promise(resolve => setTimeout(resolve, hold));
+        else if (hold) await hold;
         if (!response.body) return response;
         let frames = '';
         const decoder = new TextDecoder();
@@ -97,13 +101,17 @@ async function createBill(env, group, ids, title) {
 
 async function candidateRecovery(env) {
   const { page, group, ids } = await setupRenewal(env);
-  await page.evaluate(() => { window.sseTest.failures = [2]; window.sseTest.holds[3] = 8000; });
+  await page.evaluate(() => {
+    window.sseTest.failures = [2];
+    window.sseTest.holds[3] = new Promise(resolve => { window.sseTest.releaseCandidate = resolve; });
+  });
   await expect.poll(() => page.evaluate(() => window.sseTest.attempts), { timeout: 5000 }).toBe(3);
   await expect(page.getByText('Live updates interrupted', { exact: false })).toHaveCount(0);
   await createBill(env, group, ids, 'While old stream is healthy');
   await expect(page.getByRole('region', { name: 'Open bills', exact: true })).toContainText('While old stream is healthy');
   await expect(page.getByText('Live updates interrupted', { exact: false }).first()).toBeVisible({ timeout: 7000 });
   assert.equal(await page.evaluate(() => window.sseTest.attempts), 3, 'Old expiry does not compete with the pending candidate');
+  await page.evaluate(() => window.sseTest.releaseCandidate());
   await expect(page.getByText('Live updates interrupted', { exact: false })).toHaveCount(0, { timeout: 7000 });
   assert.equal(await page.evaluate(() => window.sseTest.maxActive), 2);
 }
@@ -149,17 +157,17 @@ async function readFailureAndHandoff(env) {
 
 async function tokenDeadlineAndBackground(env) {
   const { page, group, ids } = await setupRenewal(env);
-  await page.evaluate(() => { window.smokeTokenControl.delayMs = 12_000; });
+  await page.evaluate(() => { window.smokeTokenControl.hold = true; });
   await expect.poll(() => page.evaluate(() => window.smokeTokenControl.calls), { timeout: 5000 }).toBe(2);
   await expect(page.getByText('Live updates interrupted', { exact: false }).first()).toBeVisible({ timeout: 7000 });
   await page.evaluate(() => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
     document.dispatchEvent(new Event('visibilitychange'));
-    window.smokeTokenControl.delayMs = 0;
   });
   const count = await page.evaluate(() => window.sseTest.attempts);
   await createBill(env, group, ids, 'While suspended');
-  await page.waitForTimeout(8000); // SDK completion arrives while hidden and must not subscribe.
+  await page.evaluate(() => window.smokeTokenControl.release());
+  await expect.poll(() => page.evaluate(() => window.smokeTokenControl.settledWhileHidden)).toBe(true);
   assert.equal(await page.evaluate(() => window.sseTest.attempts), count);
   assert.equal(await page.evaluate(() => window.sseTest.active), 0);
   await page.evaluate(() => {
@@ -245,20 +253,21 @@ async function renewalSoak(env, screens) {
     const begin = performance.now();
     await createBill(env, group, ids, title);
     const committed = performance.now();
+    // Issue #23 asks to report latency, not to bound it; the timeout only catches a screen that never converges.
     const observed = await Promise.all(pages.map(async page => {
-      await expect(page.getByRole('region', { name: 'Open bills', exact: true }).getByRole('link', { name: new RegExp(`^${title}\\b`) })).toBeVisible();
+      await expect(page.getByRole('region', { name: 'Open bills', exact: true }).getByRole('link', { name: new RegExp(`^${title}\\b`) })).toBeVisible({ timeout: 15_000 });
       return performance.now() - committed;
     }));
     measurements.push({ index, writeMs: committed - begin, commitResponseToSlowestViewMs: Math.max(...observed), writeStartedToSlowestViewMs: performance.now() - begin });
   }
-  const connectionStats = await Promise.all(pages.map((page, index) => page.evaluate(baseline => ({
+  // A renewal may overlap two streams at any moment, so read each screen once it is back to one.
+  const connectionStats = await Promise.all(pages.map(async (page, index) => (await page.waitForFunction(baseline => window.sseTest.active === 1 && ({
     attempts: window.sseTest.attempts, maxActive: window.sseTest.maxActive, active: window.sseTest.active,
     replacementsDuringSoak: window.sseTest.attempts - baseline,
     subscriptionGaps: window.sseTest.gaps, interruptionFlashes: window.interruptions.length, tokenRefreshes: window.smokeTokenControl.calls,
-  }), baselineAttempts[index])));
+  }), baselineAttempts[index], { polling: 100, timeout: 10_000 })).jsonValue()));
   for (const stats of connectionStats) {
     assert.ok(stats.replacementsDuringSoak >= 2, 'At least two planned replacements per screen during measurement');
-    assert.equal(stats.active, 1);
     assert.equal(stats.maxActive, 2);
     assert.equal(stats.interruptionFlashes, 0);
     assert.equal(stats.subscriptionGaps, 0);
@@ -549,11 +558,15 @@ async function deletedSnapshotBeforeEvent(env, billPage = false, directLink = fa
   const { group, ids } = await costcoFriends(env);
   const bill = billPage ? await aliceBill(env, group.id, 'Retained completed bill', 100, [ids.Alice], [['alice-token', 100]]) : null;
   const page = await env.pageFor('bob-token', { width: 1280, height: 900 });
-  await page.addInitScript(() => {
+  const snapshotPath = bill ? `/api/bills/${bill.id}` : `/api/groups/${group.id}/bills`;
+  await page.addInitScript(snapshotPath => {
     const original = window.fetch.bind(window);
-    window.heldDeletionFrames = 0;
+    window.heldDeletionFrames = window.snapshotsAfterReady = 0;
+    let ready = false;
     window.fetch = async (url, options) => {
+      const afterReady = ready;
       const response = await original(url, options);
+      if (afterReady && String(url).endsWith(snapshotPath)) window.snapshotsAfterReady++;
       if (!String(url).includes('/groups/') || !String(url).endsWith('/events') || !response.body) return response;
       const decoder = new TextDecoder();
       const encoder = new TextEncoder();
@@ -568,6 +581,7 @@ async function deletedSnapshotBeforeEvent(env, billPage = false, directLink = fa
           while ((end = pending.indexOf('\n\n')) >= 0) {
             const frame = pending.slice(0, end + 2);
             pending = pending.slice(end + 2);
+            if (frame.startsWith('event: ready')) ready = true;
             if (frame.startsWith('event: group-deleted')) {
               window.heldDeletionFrames++;
               // Force the authoritative REST 404 to arrive before this final frame.
@@ -578,7 +592,7 @@ async function deletedSnapshotBeforeEvent(env, billPage = false, directLink = fa
         },
       })), { status: response.status, headers: response.headers });
     };
-  });
+  }, snapshotPath);
   if (directLink) {
     // Keep both group caches empty while the authorized bill is displayed.
     await page.route('**/api/groups', route => route.fulfill({ status: 503, json: { error: 'Groups unavailable' } }));
@@ -590,9 +604,11 @@ async function deletedSnapshotBeforeEvent(env, billPage = false, directLink = fa
   }
   if (bill) await expect(page.getByRole('heading', { name: bill.title, exact: true })).toBeVisible();
   else await expect(groupNet(page)).toContainText("You're settled up");
+  // Focus cancels a snapshot still loading. Holding that one would let its replacement succeed before the deletion.
+  await expect.poll(() => page.evaluate(() => window.snapshotsAfterReady)).toBeGreaterThan(0);
   let release, captured = false;
   const held = new Promise(resolve => { release = resolve; });
-  await page.route(bill ? `**/api/bills/${bill.id}` : `**/api/groups/${group.id}/bills`, async route => {
+  await page.route(`**${snapshotPath}`, async route => {
     captured = true;
     await held;
     const response = await route.fetch();

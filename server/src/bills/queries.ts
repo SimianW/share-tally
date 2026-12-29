@@ -1,5 +1,5 @@
 import { readGroupPeopleInSnapshot, splitGroupPeople, usernameTag } from '../identity/group-names.js';
-import { and, desc, eq, exists, inArray, isNull, or } from "drizzle-orm";
+import { and, desc, eq, exists, getTableColumns, inArray, isNull, or } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { bills, billShares, groupMembers, groups, users } from "../db/schema.js";
 import { requireMember as member } from '../groups/group-access.js';
@@ -18,10 +18,15 @@ function receiptForBill(receipt: NonNullable<typeof bills.$inferSelect.receipt>)
   return publicReceipt;
 }
 
+// The creation request can be as large as a whole scanned draft, and only a repeated
+// creation compares it, so reads leave it in the database.
+const { requestPayload: _requestPayload, ...billColumns } = getTableColumns(bills);
+
+// Bills without their items, claims and receipt photo; readBills adds those.
 async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?: string) {
   if (groupId) await member(tx, groupId, userId);
   const rows = await tx
-    .select({ bill: bills })
+    .select({ bill: billColumns })
     .from(bills)
     .innerJoin(groups, and(eq(groups.id, bills.groupId), isNull(groups.deletedAt)))
     .innerJoin(
@@ -58,8 +63,6 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
       ),
     )
     .orderBy(users.id);
-  const details = await readItemDetailsInSnapshot(tx,
-    rows.filter(({ bill }) => bill.mode === 'items').map(({ bill }) => bill.id));
   const photos = await billNotePhotos(tx, rows.map(({ bill }) => bill.id));
   const namedBills = rows.map(({ bill }) => {
     const participants = shares
@@ -75,7 +78,6 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
     );
     const {
       requestId: _requestId,
-      requestPayload: _payload,
       ...fields
     } = bill;
     const publicReceipt = bill.receipt ? receiptForBill(bill.receipt) : null;
@@ -85,7 +87,6 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
       receipt: publicReceipt,
       frozenTaxRate: bill.receipt
         ? selectFrozenTaxRate(bill.receipt, bill.frozenTaxBaseCents ?? 0) : null,
-      ...(details.get(bill.id) ?? {}),
       participants,
       submittedCents,
       differenceCents: bill.totalCents - submittedCents,
@@ -96,8 +97,11 @@ async function readBillsInSnapshot(tx: Tx, userId: string, groupId?: string, id?
   return { bills: namedBills, people };
 }
 export async function readBills(userId: string, groupId?: string, id?: string) {
-  return db.transaction(async tx => (await readBillsInSnapshot(tx, userId, groupId, id)).bills,
-    { isolationLevel: "repeatable read", accessMode: "read only" });
+  return db.transaction(async tx => {
+    const { bills: rows } = await readBillsInSnapshot(tx, userId, groupId, id);
+    const details = await readItemDetailsInSnapshot(tx, rows.filter(bill => bill.mode === 'items').map(bill => bill.id));
+    return rows.map(bill => ({ ...bill, ...details.get(bill.id) }));
+  }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }
 export async function readGroupBills(userId: string, groupId: string) {
   return db.transaction(async tx => {

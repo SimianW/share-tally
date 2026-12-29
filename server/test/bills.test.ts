@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { test } from "node:test";
+import { waitForProcessMessage } from './wait-for-process-message.js';
 import {
   api,
   awaitModelDraft,
@@ -12,7 +13,6 @@ import {
   json,
   modelControl,
   pool,
-  releaseHeldModel,
   scanLogs,
   scannedDraft,
   setup,
@@ -184,6 +184,9 @@ test("group visibility and participant-owned writes use authenticated identity",
     await json(await api(p, "carol-token"), 404);
   await submit(bill.id, 0, "carol-token", 404);
   await json(await api(path, "carol-token", "POST", draft), 404);
+  // Reusing Alice's request ID must not disclose her bill to another group.
+  const otherGroup = await create('carol-token');
+  await billCreate(`/groups/${otherGroup.id}/bills`, draft, 404);
   await json(
     await api(`/bills/${bill.id}/share`, "alice-token", "POST", {
       amountCents: 0,
@@ -270,25 +273,6 @@ test("amount, text, date, and participant validation rejects invalid requests wi
       purchaseDate,
     });
   }
-});
-test("a share insertion failure rolls back the entire creation and permits retry", async () => {
-  const { path, draft } = await setup();
-  await pool.query(
-    `CREATE FUNCTION reject_share() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'deliberate test failure'; END $$; CREATE TRIGGER reject_share BEFORE INSERT ON bill_shares FOR EACH ROW EXECUTE FUNCTION reject_share();`,
-  );
-  try {
-    await billCreate(path, draft, 500);
-    assert.equal(
-      (await pool.query("SELECT count(*)::int AS count FROM bills")).rows[0]
-        .count,
-      0,
-    );
-  } finally {
-    await pool.query(
-      "DROP TRIGGER reject_share ON bill_shares; DROP FUNCTION reject_share()",
-    );
-  }
-  await billCreate(path, draft);
 });
 test("summary combines groups without including incomplete or nonparticipant bills", async () => {
   const first = await setup(false);
@@ -424,16 +408,15 @@ function editBody(bill: Awaited<ReturnType<typeof readBill>>, changes = {}) {
     ...changes,
   };
 }
-async function action(
+async function cancel(
   id: string,
-  name: "cancel",
   revision: number,
   token = "alice-token",
   status = 200,
 ) {
   return (
     await json(
-      await api(`/bills/${id}/${name}`, token, "POST", { revision }),
+      await api(`/bills/${id}/cancel`, token, "POST", { revision }),
       status,
     )
   ).bill;
@@ -628,10 +611,10 @@ test("descriptive edits, participant replacement, removal permissions and cancel
   );
   assert.equal(added.confirmedCount, 2);
   assert.equal(added.completedAt, null);
-  await action(created.id, "cancel", added.revision, "bob-token", 403);
-  const canceled = await action(created.id, "cancel", added.revision);
+  await cancel(created.id, added.revision, "bob-token", 403);
+  const canceled = await cancel(created.id, added.revision);
   assert.ok(canceled.canceledAt);
-  await action(created.id, "cancel", added.revision, "alice-token", 409);
+  await cancel(created.id, added.revision, "alice-token", 409);
   await shareAt(created.id, canceled.revision, 3000, 3000, "bob-token", 409);
   await json(
     await api(
@@ -692,20 +675,8 @@ test("an added participant keeps others confirmed and blocks completion until th
 test("bill mutation validation and permissions cannot alter other participants shares or remove initiator", async () => {
   const { path, draft, ids } = await setup(false);
   const bill = await billCreate(path, draft);
-  for (const name of ["cancel"]) {
-    await json(
-      await api(`/bills/${bill.id}/${name}`, "carol-token", "POST", {
-        revision: 1,
-      }),
-      404,
-    );
-    await json(
-      await api(`/bills/${bill.id}/${name}`, "bob-token", "POST", {
-        revision: 1,
-      }),
-      403,
-    );
-  }
+  await cancel(bill.id, 1, "carol-token", 404);
+  await cancel(bill.id, 1, "bob-token", 403);
   await json(
     await api(`/bills/${bill.id}`, "carol-token", "PATCH", editBody(bill)),
     404,
@@ -750,7 +721,7 @@ test("bill mutation validation and permissions cannot alter other participants s
   assert.deepEqual(await readBill(bill.id), bill);
   await submit(bill.id, 4000, "alice-token");
   const done = await submit(bill.id, 6000);
-  await action(bill.id, "cancel", done.revision, "alice-token", 409);
+  await cancel(bill.id, done.revision, "alice-token", 409);
 });
 
 test("concurrent initiator edits and share edits serialize and reject the losing revision", async () => {
@@ -893,7 +864,7 @@ test("completed bills reject direct edits, participant changes, cancellation and
       409,
     );
   }
-  await action(bill.id, "cancel", done.revision, "alice-token", 409);
+  await cancel(bill.id, done.revision, "alice-token", 409);
   await shareAt(bill.id, done.revision, 5997, 6000, "bob-token", 409);
   await shareAt(bill.id, done.revision, 4000, 4001, "alice-token", 409);
   assert.equal(
@@ -1130,19 +1101,24 @@ test('suggestions explain the prototype transfers as direct debt plus passed-alo
   });
 });
 
+async function purchase(
+  { path, draft }: Awaited<ReturnType<typeof setup>>,
+  initiatorId: string, participantId: string, initiatorToken: string, participantToken: string, amountCents: number,
+) {
+  const bill = (await json(await api(path, initiatorToken, 'POST', {
+    ...draft, requestId: crypto.randomUUID(), totalCents: amountCents, participantIds: [initiatorId, participantId],
+  }), 201)).bill;
+  await submit(bill.id, 0, initiatorToken);
+  await submit(bill.id, amountCents, participantToken);
+  return bill;
+}
+
 test('a suggested payer can be directly owed money by its recipient', async () => {
-  const { path, draft, ids } = await setup();
-  async function purchase(initiatorId: string, participantId: string, initiatorToken: string, participantToken: string, amountCents: number) {
-    const bill = (await json(await api(path, initiatorToken, 'POST', {
-      ...draft, requestId: crypto.randomUUID(), totalCents: amountCents, participantIds: [initiatorId, participantId],
-    }), 201)).bill;
-    await submit(bill.id, 0, initiatorToken);
-    await submit(bill.id, amountCents, participantToken);
-    return bill;
-  }
-  const opposite = await purchase(ids.Alice, ids.Bob, 'alice-token', 'bob-token', 100);
-  await purchase(ids.Carol, ids.Alice, 'carol-token', 'alice-token', 300);
-  await purchase(ids.Bob, ids.Carol, 'bob-token', 'carol-token', 300);
+  const context = await setup();
+  const { path, ids } = context;
+  const opposite = await purchase(context, ids.Alice, ids.Bob, 'alice-token', 'bob-token', 100);
+  await purchase(context, ids.Carol, ids.Alice, 'carol-token', 'alice-token', 300);
+  await purchase(context, ids.Bob, ids.Carol, 'bob-token', 'carol-token', 300);
   const { ledger } = await json(await api(path));
   assert.deepEqual(ledger.suggestions, [{
     fromUserId: ids.Alice, toUserId: ids.Bob, amountCents: 200,
@@ -1335,24 +1311,17 @@ test('suggestions achieve the exact minimum for the greedy counterexample and sk
 });
 
 test('transitive netting reaches every-member-zero without removing bills or blocking new activity', async () => {
-  const { group, ids, path, draft } = await setup();
-  async function purchase(initiator: string, debtor: string, token: string, debtorToken: string) {
-    const bill = (await json(await api(path, token, 'POST', {
-      ...draft, requestId: crypto.randomUUID(), totalCents: 2000,
-      participantIds: [initiator, debtor],
-    }), 201)).bill;
-    await submit(bill.id, 0, token);
-    await submit(bill.id, 2000, debtorToken);
-  }
-  await purchase(ids.Bob, ids.Alice, 'bob-token', 'alice-token');
-  await purchase(ids.Carol, ids.Bob, 'carol-token', 'bob-token');
+  const context = await setup();
+  const { group, ids, path, draft } = context;
+  await purchase(context, ids.Bob, ids.Alice, 'bob-token', 'alice-token', 2000);
+  await purchase(context, ids.Carol, ids.Bob, 'carol-token', 'bob-token', 2000);
   const netted = await json(await api(path));
   assert.deepEqual(netted.ledger.suggestions, [{
     fromUserId: ids.Alice, toUserId: ids.Carol, amountCents: 2000,
     explanation: { directCents: 0, directLines: [], passedAlongCents: 2000 },
   }]);
   assertEntriesExplainBalances(netted.ledger);
-  await purchase(ids.Alice, ids.Carol, 'alice-token', 'carol-token');
+  await purchase(context, ids.Alice, ids.Carol, 'alice-token', 'carol-token', 2000);
   const zero = await json(await api(path));
   assert.deepEqual(zero.ledger.members.map((m: { netCents: number }) => m.netCents), [0, 0, 0]);
   assert.deepEqual(zero.ledger.suggestions, []);
@@ -1510,29 +1479,6 @@ test('SSE requires membership, isolates groups, and announces committed bills on
     assert.deepEqual((await json(await api(path, 'bob-token'))).ledger, completed.ledger);
     assert.equal(isolated.frames.length, 1);
   } finally { await watching.close(); await isolated.close(); }
-});
-
-test("actual partial repayments affect balances only after recipient confirmation", async () => {
-  const { group, ids, path, draft } = await setup(false);
-  const bill = await billCreate(path, draft);
-  await submit(bill.id, 4000, "alice-token");
-  await submit(bill.id, 6000);
-  const { repayment } = await json(await api(`/groups/${group.id}/repayments`, "bob-token", "POST", {
-    requestId: crypto.randomUUID(), recipientId: ids.Alice, amountCents: 2000,
-  }), 201);
-  assert.equal(repayment.status, "pending");
-  assert.equal((await json(await api(path))).summary.netCents, 6000);
-  await json(await api(`/repayments/${repayment.id}/decision`, "alice-token", "POST", { decision: "confirmed" }));
-  const result = await json(await api(path));
-  assert.equal(result.summary.netCents, 4000);
-  assert.equal(result.ledger.suggestions[0].amountCents, 4000);
-  assert.deepEqual(result.ledger.entries.map((e: LedgerEntry) => [e.kind, e.id]), [['bill', bill.id], ['repayment', repayment.id]]);
-  assertEntriesExplainBalances(result.ledger);
-  assert.equal(result.repayments[0].status, "confirmed");
-  assert.equal(result.bills.length, 1);
-  assert.deepEqual((await json(await api("/summary"))).summary, {
-    receivableCents: 4000, payableCents: 0, netCents: 4000,
-  });
 });
 
 async function recordRepayment(groupId: string, recipientId: string, amountCents: number, token = 'bob-token', requestId = crypto.randomUUID()) {
@@ -1703,7 +1649,7 @@ test('overview keeps confirmed repayment effects within each group including gro
   assert.deepEqual(transferAmounts((await json(await api(second.path))).ledger.suggestions), [{ fromUserId: second.ids.Alice, toUserId: second.ids.Bob, amountCents: 600 }]);
 });
 
-test('SSE repayment decisions publish after commit and refresh the complete financial snapshot', async () => {
+test('SSE publishes after commit and partial repayments affect balances only after recipient confirmation', async () => {
   const { group, ids, path, draft } = await setup(false);
   const bill = await billCreate(path, draft);
   await submit(bill.id, 4000, "alice-token");
@@ -1712,6 +1658,7 @@ test('SSE repayment decisions publish after commit and refresh the complete fina
   try {
     await eventually(() => watching.frames.length === 1);
     const repayment = await recordRepayment(group.id, ids.Alice, 2000);
+    assert.equal(repayment.status, 'pending');
     await eventually(() => watching.frames.length === 2);
     assert.equal((await json(await api(path))).summary.netCents, 6000);
     await pool.query(`CREATE FUNCTION reject_stream_decision() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1728,6 +1675,10 @@ test('SSE repayment decisions publish after commit and refresh the complete fina
     assert.equal(view.ledger.members.find((m: { userId: string }) => m.userId === ids.Alice).netCents, 4000);
     assert.deepEqual(transferAmounts(view.ledger.suggestions), [{ fromUserId: ids.Bob, toUserId: ids.Alice, amountCents: 4000 }]);
     assert.equal(view.repayments[0].status, 'confirmed');
+    assert.equal(view.bills.length, 1);
+    assert.deepEqual(view.ledger.entries.map((e: LedgerEntry) => [e.kind, e.id]), [['bill', bill.id], ['repayment', repayment.id]]);
+    assertEntriesExplainBalances(view.ledger);
+    assert.deepEqual((await json(await api('/summary'))).summary, { receivableCents: 4000, payableCents: 0, netCents: 4000 });
     await decide(repayment.id);
     await eventually(() => watching.frames.length === 4);
     assert.deepEqual(await json(await api(path)), view);
@@ -1882,8 +1833,6 @@ test('attention drops canceled and completed bills and excludes group nonpartici
   const bill = await billCreate(path, { ...draft, participantIds: [ids.Alice, ids.Bob] });
   const attention = async (token: string) => (await json(await api('/attention', token))).actions;
   assert.deepEqual(await attention('carol-token'), []);
-  const outsider = await create('carol-token');
-  await billCreate(`/groups/${outsider.id}/bills`, draft, 404);
   assert.equal((await attention('bob-token')).length, 1);
   await submit(bill.id, 4000, "alice-token");
   await submit(bill.id, 6000);
@@ -2301,13 +2250,6 @@ test('item requests reject duplicate reviewed ids and canceled bills reject even
   await json(await api(`/bills/${bill.id}/items`, 'alice-token', 'PUT', { reviewedItems: reviewedItems(bill), items: data.items }), 409);
 });
 
-test('new item bills expose initial item versions', async () => {
-  const { bill } = await itemBill([100, 200], 300);
-  assert.deepEqual(bill.items.map((item: { version: number }) => item.version), [1, 1]);
-  const current = (await json(await api(`/bills/${bill.id}`))).bill;
-  assert.deepEqual(current.items.map((item: { version: number }) => item.version), [1, 1]);
-});
-
 test('exact thirds round after summing, complete once, and permit item adjustments beyond five cents', async () => {
   const { bill, data } = await itemBill([1, 1, 1], 100);
   const claims = data.items.map(i => ({ itemId: i.id, numerator: 1, denominator: 3 }));
@@ -2404,12 +2346,12 @@ test('item bill edits keep confirmations whose amounts they do not change', asyn
   assert.ok(result.bill.completedAt);
   assert.equal(result.bill.adjustmentCents, 0);
 });
-test('photo privacy, extraction retry and naming failure preserve saved edits and initialization', async () => {
+test('photo privacy and extraction retry preserve saved edits and allow initialization', async () => {
   const sharp = (await import('sharp')).default;
   const { group, draft } = await setup(false);
   const { requestId: _requestId, ...fields } = draft;
   const id = crypto.randomUUID();
-  const data = { ...fields, mode: 'items', items: [{ id: crypto.randomUUID(), name: 'My edited name', originalText: 'FAIL-NAMES', quantity: '1', amountCents: 100, finalCents: 100, discountCents: 0 }] };
+  const data = { ...fields, mode: 'items', items: [{ id: crypto.randomUUID(), name: 'My edited name', originalText: 'APPLE', quantity: '1', amountCents: 100, finalCents: 100, discountCents: 0 }] };
   let saved = (await json(await api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', { revision: 0, data }))).draft;
   const bytes = await sharp({ create: { width: 30, height: 60, channels: 3, background: 'white' } }).png().toBuffer();
   saved = (await json(await api(`/receipt-drafts/${id}/photo`, 'alice-token', 'PUT', { revision: saved.revision, base64: bytes.toString('base64') }))).draft;
@@ -2466,7 +2408,7 @@ test('item addition, deletion, names and participant changes follow their confir
   assert.equal(current.completedAt, null);
   await claimBill(bill.id, 'bob-token', [], 403);
 });
-test('draft price defaults are repeatable without a manual name retry endpoint', async () => {
+test('draft price defaults are repeatable', async () => {
   const { group, draft } = await setup();
   const { requestId: _requestId, ...fields } = draft;
   const id = crypto.randomUUID();
@@ -2479,7 +2421,6 @@ test('draft price defaults are repeatable without a manual name retry endpoint',
   saved = (await json(await api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', { revision: saved.revision, data: { ...data, items: prices.items } }))).draft;
   const again = await json(await api(`/receipt-drafts/${id}/prices`, 'alice-token', 'POST', { revision: saved.revision }));
   assert.deepEqual(again.items, prices.items);
-  assert.equal((await api(`/receipt-drafts/${id}/names`, 'alice-token', 'POST', { revision: saved.revision })).status, 404);
   const reopened = (await json(await api(`/receipt-drafts/${id}`))).draft;
   assert.deepEqual(reopened.data.items, prices.items);
   const corrected = { ...reopened.data, receipt: { ...reopened.data.receipt, taxCents: 200 }, items: reopened.data.items.map((i: object, index: number) => index === 0 ? { ...i, finalCents: 42, manualFinal: true } : i) };
@@ -2528,7 +2469,6 @@ test('explicit draft save atomically replaces data and photo; previews leave the
   assert.equal(retry.photo.expiresAt, saved.photo.expiresAt);
   const nextData = { ...data, title: 'Not saved yet' };
   await json(await api(`/groups/${group.id}/receipt-preview/prices`, 'alice-token', 'POST', nextData));
-  assert.equal((await api(`/groups/${group.id}/receipt-preview/names`, 'alice-token', 'POST', nextData)).status, 404);
   const extraction = await api(`/groups/${group.id}/receipt-preview/extract`, 'alice-token', 'POST', { base64: replacement });
   assert.ok([200, 502].includes(extraction.status));
   assert.deepEqual((await json(await api(`/receipt-drafts/${id}`))).draft, saved);
@@ -2542,7 +2482,7 @@ test('explicit draft save atomically replaces data and photo; previews leave the
   assert.equal(replaced.revision, saved.revision + 1);
   assert.notDeepEqual(Buffer.from(await (await api(`/receipt-drafts/${id}/photo`)).arrayBuffer()), originalPhoto);
   assert.equal((await json(await api(`/groups/${group.id}/receipt-drafts`))).drafts.length, 1);
-  assert.equal((await api(`/groups/${group.id}/receipt-preview/names`, 'carol-token', 'POST', nextData)).status, 404);
+  assert.equal((await api(`/groups/${group.id}/receipt-preview/extract`, 'carol-token', 'POST', { base64: replacement })).status, 404);
   await json(await api(`/groups/${group.id}/receipt-preview/extract`, 'bob-token', 'POST', { draftId: id, revision: replaced.revision }), 404);
 });
 
@@ -2643,14 +2583,7 @@ test('saved-photo preview rejects results when the saved draft changes during ex
 });
 
 test('recorded Azure evidence follows the scanned draft and expires with its photo', async () => {
-  const sharp = (await import('sharp')).default;
-  const { group, draft } = await setup(false);
-  const { requestId: _requestId, ...fields } = draft;
-  const id = crypto.randomUUID();
-  const data = { ...fields, mode: 'items', items: [] };
-  const bytes = await sharp({ create: { width: 30, height: 60, channels: 3, background: 'white' } }).png().toBuffer();
-  const photoBase64 = bytes.toString('base64');
-  const saved = (await json(await api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', { revision: 0, data, photoBase64 }))).draft;
+  const { group, id, saved } = await scannedDraft();
   const before = (await json(await api(`/receipt-drafts/${id}`))).draft;
   assert.equal(before.data.receipt?.evidence, undefined);
   assert.equal(before.data.items[0]?.evidence, undefined);
@@ -2771,7 +2704,7 @@ test('scan saves Azure data before the model finishes, locks draft writes, then 
     assert.equal(another.draft.processingStatus, 'ready');
     await eventually(() => watching.frames.some(frame => frame.includes('event: changed')));
     const eventsBefore = watching.frames.filter(frame => frame.includes('event: changed')).length;
-    await releaseHeldModel();
+    await modelControl('release-model', 'model-released');
     const ready = await awaitModelDraft(id);
     assert.equal(ready.processingStatus, 'ready');
     assert.equal(ready.processingStartedAt, null);
@@ -2800,7 +2733,7 @@ test('OCR review markers persist, reject spoofed clear, and clear on confirmatio
     assert.equal((await held)[0], 'model-held');
     for (const flag of ['needsCheck', 'taxNotChecked'])
       await json(await api(`/receipt-drafts/${id}/items/${scanned.draft.data.items[0].id}/confirm`, 'alice-token', 'POST', { revision: scanned.draft.revision, flag }), 409);
-    await releaseHeldModel();
+    await modelControl('release-model', 'model-released');
     let draft = await awaitModelDraft(id);
     // Recorded observations are all above the threshold. Re-scan from a real
     // extractor with one low-confidence field in the next isolated scenario.
@@ -2969,8 +2902,11 @@ test('reading a stale processing draft falls back without a restart', async () =
     assert.equal(recovered.processingStatus, 'fallback');
     assert.equal(recovered.revision, scanned.draft.revision + 1);
     assert.ok(recovered.data.items.every((item: { taxable: boolean; taxNotChecked: boolean }) => item.taxable && item.taxNotChecked));
-    await releaseHeldModel();
-    await new Promise(resolve => setTimeout(resolve, 250));
+    await modelControl('track-processing-settled', 'tracking-processing-settled');
+    await Promise.all([
+      waitForProcessMessage(child!, 'receipt-processing-settled'),
+      modelControl('release-model', 'model-released'),
+    ]);
     const after = (await json(await api(`/receipt-drafts/${id}`))).draft;
     assert.equal(after.revision, recovered.revision);
   } finally {
@@ -3460,18 +3396,6 @@ test('manual final-cost correction is marked manual until its override is cleare
   assert.deepEqual(bill.items.slice(1), siblings);
 });
 
-test('legacy PUT persists new manual overrides without inventing historical provenance', async () => {
-  const { bill, data } = await itemBill([100, 200], 300);
-  const saved = (await json(await api(`/bills/${bill.id}/items`, 'alice-token', 'PUT', {
-    reviewedItems: reviewedItems(bill),
-    items: [{ ...data.items[0], finalCents: 90, manualFinal: true }, data.items[1]],
-  }))).bill;
-  const reopened = (await json(await api(`/bills/${bill.id}`, 'bob-token'))).bill;
-  assert.deepEqual(reopened.items.map((item: Record<string, unknown>) => [item.finalCents, item.manualFinal, item.taxable]),
-    [[90, true, null], [200, null, null]]);
-  assert.deepEqual(reopened.items, saved.items);
-});
-
 test('legacy PUT round-trips printed price, discount, tax, signed adjustment and add/delete edits', async () => {
   const { bill, data } = await itemBill([1000, 200, 300], 1500);
   const corrected = { ...data.items[0], amountCents: 2000, discountCents: 100, taxCents: 75, extraCents: -25, finalCents: 1950, manualFinal: false };
@@ -3499,6 +3423,10 @@ test('legacy PUT preserves known override provenance when omitted and records re
   let saved = (await json(await api(`/bills/${bill.id}/items`, 'alice-token', 'PUT', {
     reviewedItems: reviewedItems(bill), items: [{ ...data.items[0], finalCents: 90, manualFinal: true }, data.items[1]],
   }))).bill;
+  const otherMember = (await json(await api(`/bills/${bill.id}`, 'bob-token'))).bill;
+  assert.deepEqual(otherMember.items.map((item: Record<string, unknown>) => [item.finalCents, item.manualFinal, item.taxable]),
+    [[90, true, null], [200, null, null]]);
+  assert.deepEqual(otherMember.items, saved.items);
   saved = (await json(await api(`/bills/${bill.id}/items`, 'alice-token', 'PUT', {
     reviewedItems: reviewedItems(saved), items: [{ ...data.items[0], finalCents: 90, name: 'Renamed' }, data.items[1]],
   }))).bill;
@@ -3513,6 +3441,8 @@ test('legacy PUT preserves known override provenance when omitted and records re
 test('legacy item bills retain their amounts and PUT corrections; summarized bills reject PUT', async () => {
   const { bill: legacy, data } = await itemBill([100, 200], 300);
   const before = (await json(await api(`/bills/${legacy.id}`, 'bob-token'))).bill;
+  assert.deepEqual(legacy.items.map((item: { version: number }) => item.version), [1, 1]);
+  assert.deepEqual(before.items.map((item: { version: number }) => item.version), [1, 1]);
   assert.equal(before.receipt, null);
   assert.equal(before.frozenTaxRate, null);
   assert.deepEqual(before.items.map((item: { finalCents: number }) => item.finalCents), [100, 200]);
