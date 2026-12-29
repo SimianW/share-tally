@@ -52,7 +52,9 @@ export function BillFileImport({ draft, apply, typeItems }: {
       const result = readBillFile(text);
       if (!result.ok) { setError(messages[result.reason]); return; }
       const { data: current, photo } = latestDraft.current;
-      if (current.title || current.items.length || current.totalCents !== null || current.notes || (photo && !photo.expired))
+      const { receipt } = current;
+      const priced = receipt && (receipt.subtotalCents !== null || receipt.taxCents || receipt.discountCents || receipt.extraCents || receipt.pricesIncludeTax);
+      if (current.title || current.items.length || current.totalCents !== null || current.notes || priced || (photo && !photo.expired))
         setPending({ filename: file.name, data: result.draft });
       else void applyBill(result.draft);
     } catch {
