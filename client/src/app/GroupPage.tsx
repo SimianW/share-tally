@@ -15,36 +15,41 @@ import { Avatar } from "../shared/ui/Avatar";
 import { Button } from "../shared/ui/Button";
 import { Icon } from "../shared/ui/Icon";
 
-export function GroupPage({ data, title, drafts, api, refresh, openMembers, selectedRepaymentId }: {
-  data: GroupPageData;
+// `group` is undefined until the group page loads.
+export function GroupPageHeading({ group, title, openMembers }: {
+  group: GroupPageData['group'] | undefined;
   title: ReactNode;
+  openMembers: () => void;
+}) {
+  return <header className="group-page-heading">
+    <div className="group-page-title">{title}
+      {group && <p className="group-member-count">
+        <span className="group-member-faces" aria-hidden="true">
+          {group.members.slice(0, 5).map(member => <Avatar key={member.id} name={member.displayName} username={member.username} imageUrl={member.imageUrl} fallbackImageUrl={member.fallbackImageUrl} small />)}
+          {group.memberCount > 5 && <span className="group-member-more">+{group.memberCount - 5}</span>}
+        </span>
+        {group.memberCount} {group.memberCount === 1 ? 'member' : 'members'}
+      </p>}
+    </div>
+    {group && <div className="group-actions">
+      <Button variant="secondary" onClick={openMembers}><Icon name="people" /> Members &amp; invites</Button>
+      <Button onClick={() => { window.location.hash = routes.newBill(group.id); }}><Icon name="plus" /> New bill</Button>
+    </div>}
+  </header>;
+}
+
+export function GroupPage({ data, drafts, api, refresh, selectedRepaymentId }: {
+  data: GroupPageData;
   drafts: ReactNode;
   api: BillApi;
   refresh: () => void;
-  openMembers: () => void;
   selectedRepaymentId?: string;
 }) {
   const view = groupView(data);
   const [prefill, setPrefill] = useState<RepaymentPrefill | null>(null);
   const review = (id: string) => { window.location.hash = routes.groupBills(data.group.id, encodeURIComponent(id)); };
   const tone = view.netCents > 0 ? 'owed' : view.netCents < 0 ? 'owe' : 'settled';
-  return <section className="group-page">
-    <header className="group-page-heading">
-      <div className="group-page-title">{title}
-        <p className="group-member-count">
-          <span className="group-member-faces" aria-hidden="true">
-            {data.group.members.slice(0, 5).map(member => <Avatar key={member.id} name={member.displayName} username={member.username} imageUrl={member.imageUrl} fallbackImageUrl={member.fallbackImageUrl} small />)}
-            {data.group.memberCount > 5 && <span className="group-member-more">+{data.group.memberCount - 5}</span>}
-          </span>
-          {data.group.memberCount} {data.group.memberCount === 1 ? 'member' : 'members'}
-        </p>
-      </div>
-      <div className="group-actions">
-        <Button variant="secondary" onClick={openMembers}><Icon name="people" /> Members &amp; invites</Button>
-        <Button onClick={() => { window.location.hash = routes.newBill(data.group.id); }}><Icon name="plus" /> New bill</Button>
-      </div>
-    </header>
-
+  return <>
     <section className="group-card group-dashboard" aria-label="Where you stand">
       <h2 className={`group-net group-tone-${tone}`}>
         <span>{view.netCents > 0 ? "You're owed" : view.netCents < 0 ? 'You owe' : "You're settled up"}{view.netCents === 0 && <span aria-hidden="true"> ✓</span>}</span>
@@ -74,7 +79,7 @@ export function GroupPage({ data, title, drafts, api, refresh, openMembers, sele
       <Repayments key={`${data.group.id}:${selectedRepaymentId ?? ''}`} selectedId={selectedRepaymentId} group={data.group} records={view.repayments} ledger={data.ledger} api={api} refresh={refresh} />
     </section>
     {prefill && <RecordRepayment group={data.group} api={api} initial={prefill} close={() => setPrefill(null)} saved={() => { setPrefill(null); refresh(); }} />}
-  </section>;
+  </>;
 }
 
 function DashboardPerson({ row, record, review }: {

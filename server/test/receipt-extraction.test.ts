@@ -242,7 +242,7 @@ test("an amount outside the accepted range is left empty for checking and never 
       delete fields.TotalTax;
       fields.TaxDetails = { valueArray: [1.3, amount].map((value) => ({ valueObject: { Amount: { valueCurrency: { amount: value, currencyCode: "CAD" } } } })) };
     });
-    assert.deepEqual(taxes.leftEmpty, ["the tax"]);
+    assert.deepEqual(taxes.leftEmpty, ["part of the tax"]);
     assert.equal(taxes.receipt.taxCents, 130);
     assert.ok(taxes.items.every((item) => item.needsCheck));
   }

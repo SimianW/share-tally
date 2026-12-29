@@ -243,20 +243,22 @@ export function mapAzureAnalysis(result: AnalyzeResult) {
   // An amount outside the accepted range is most likely a misread. Leave it empty
   // and name it for checking, so it cannot fail the whole scan.
   const leftEmpty = new Set<string>(data.discountOverLimit ? ["a discount"] : []);
+  const usable = (value: number) => value >= 0 && value <= MAX_RECEIPT_AMOUNT;
   const accepted = (value: number | null, name: string) => {
-    if (value === null || (value >= 0 && value <= MAX_RECEIPT_AMOUNT)) return value;
+    if (value === null || usable(value)) return value;
     leftEmpty.add(name);
     return null;
   };
   const items = data.items.map((item) => ({ ...item, totalPrice: accepted(item.totalPrice, "an item price") }));
   const subtotal = accepted(data.subtotal, "the subtotal");
-  const taxes = data.taxes.map((tax) => accepted(tax.amount, "the tax")).filter((value) => value !== null);
+  const taxName = data.taxes.some((tax) => usable(tax.amount)) ? "part of the tax" : "the tax";
+  const taxes = data.taxes.map((tax) => accepted(tax.amount, taxName)).filter((value) => value !== null);
   const taxTotal = accepted(taxes.length ? taxes.reduce((sum, tax) => sum + tax, 0) : null, "the tax");
   // extractionDefaults subtracts own discounts from this overall total.
   const discountTotal = accepted(
     (data.discountTotal + data.items.reduce((sum, item) => sum + item.discountCents, 0)) / 100, "a discount");
   // These decide how costs are split between items, unlike a total, which stays visibly missing.
-  const splitUncertain = ["the subtotal", "the tax", "a discount"].some((name) => leftEmpty.has(name));
+  const splitUncertain = ["the subtotal", "the tax", "part of the tax", "a discount"].some((name) => leftEmpty.has(name));
   const total = accepted(data.total, "the total");
   return extractedReceipt.parse({
     merchant: data.merchant,

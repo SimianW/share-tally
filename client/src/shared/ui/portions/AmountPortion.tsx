@@ -15,7 +15,7 @@ type Participant = Bill["participants"][number];
  * portion choices that fill it in. Shares too far over the total only warn; a share over the
  * total itself is an error.
  */
-export function AmountPortion({ totalCents, count, initiatorId, others, amount, setAmount, custom, setCustom, onPick, inputId, required = false, readOnly = false, busy = false }: {
+export function AmountPortion({ totalCents, count, initiatorId, others, amount, setAmount, custom, setCustom, onPick, inputId, required = false, readOnly = false, busy = false, closed = false }: {
   /** Null or zero until the total paid is entered. */
   totalCents: number | null;
   /** Everyone on the bill, which sets N in Even · 1/N. */
@@ -36,6 +36,8 @@ export function AmountPortion({ totalCents, count, initiatorId, others, amount, 
   required?: boolean;
   readOnly?: boolean;
   busy?: boolean;
+  /** The bill is complete or canceled, so no share can keep it from completing. */
+  closed?: boolean;
 }) {
   const [customOpen, setCustomOpen] = useState(false);
   const captionId = useId();
@@ -48,7 +50,7 @@ export function AmountPortion({ totalCents, count, initiatorId, others, amount, 
   const tooMuch = total !== null && mine !== null && mine > total;
   const over = total === null ? 0 : othersCents + (mine ?? 0) - total;
   const initiator = others.find((other) => other.person.userId === initiatorId);
-  const blocked = over > 0 && overBlocksCompletion(over, (initiator ? initiator.cents : mine) ?? 0);
+  const blocked = !closed && over > 0 && overBlocksCompletion(over, (initiator ? initiator.cents : mine) ?? 0);
   const left = total === null ? 0 : total - othersCents;
   const portion = (cents: number) => total === null ? null : fraction(BigInt(cents), BigInt(total));
   const takeLeft = total !== null && others.some((other) => other.cents !== null) && left > 0 && left !== mine

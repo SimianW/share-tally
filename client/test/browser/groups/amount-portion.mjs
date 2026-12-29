@@ -130,7 +130,29 @@ async function checkAmountPortion(env, screenshots) {
   await choice(carol, 'Even · 1/3 · $6.67').click();
   await carol.getByRole('button', { name: 'Submit and confirm my share' }).click();
   await expect(carol.getByRole('region', { name: 'Bill summary', exact: true }).getByText('Complete', { exact: true })).toBeVisible();
-  await expect(card(carol).getByRole('status')).toHaveCount(0);
+  // Completing the bill here closes the form.
+  await expect(shareInput(carol)).toHaveCount(0);
+
+  // A bill finished or canceled elsewhere keeps the form and its typed amount, but no longer warns that it can't complete.
+  for (const end of ['complete', 'canceled']) {
+    const { bill } = await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
+      requestId: crypto.randomUUID(), title: `Ends ${end}`, purchaseDate: '2026-01-01',
+      timeZone: 'America/Toronto', notes: '', totalCents: 2000,
+      participantIds: [ids.Alice, ids.Bob, ids.Carol],
+    });
+    const submit = token => api(`/bills/${bill.id}/share`, token, 'POST', { revision: 1, expectedAmountCents: null, amountCents: 667 });
+    await submit('alice-token');
+    await submit('bob-token');
+    await carol.goto(`${base}#/bills/${bill.id}`);
+    await expect(carol.getByRole('heading', { name: bill.title, exact: true })).toBeVisible();
+    await shareInput(carol).fill('6.72');
+    await expect(card(carol).getByRole('status')).toContainText('Shares are $0.06 over the total.');
+    if (end === 'complete') await submit('carol-token');
+    else await api(`/bills/${bill.id}/cancel`, 'alice-token', 'POST', { revision: 1 });
+    await expect(carol.getByText(`This bill is ${end}. Your draft is retained; submission is disabled.`, { exact: true })).toBeVisible();
+    await expect(shareInput(carol)).toHaveValue('6.72');
+    await expect(card(carol).getByRole('status')).toHaveCount(0);
+  }
 
   // Shares over the total only warn; a share over the total itself is still blocked.
   const { bill: over } = await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {

@@ -1145,5 +1145,14 @@ async function claimReceiptPhoto(env) {
     await api("/groups/join", "bob-token", "POST", { token: invitation.path.split("/").at(-1) });
     await bobSeesLine();
     assert.equal(bobDownloads, 2, "A lost group's photo is not kept");
+
+    // An expired sign-in token is renewed for the photo, as for other requests.
+    await bob.reload();
+    const viewApples = bob.getByRole("button", { name: "View Apples · $10.00", exact: true });
+    await expect(viewApples).toBeVisible();
+    await bob.evaluate(() => { window.smokeTokenControl = { calls: 0, ordinaryToken: "expired-token" }; });
+    await viewApples.click();
+    await expect(claimSheet(bob).getByRole("img", { name: "Highlighted receipt line", exact: true })).toBeVisible();
+    assert.ok(await bob.evaluate(() => window.smokeTokenControl.calls) > 0, "The photo request asked for a fresh token");
   }
 }

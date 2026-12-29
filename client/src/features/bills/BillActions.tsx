@@ -131,6 +131,7 @@ function ShareEditor({ bill, api, saved, refresh }: Props) {
         inputId="my-share-amount"
         busy={mutation.busy}
         readOnly={mutation.locked || review.terminal || !currentOwn}
+        closed={review.terminal}
       />
       <p>
         {review.terminal

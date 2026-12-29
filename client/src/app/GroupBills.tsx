@@ -11,7 +11,7 @@ import { Button } from "../shared/ui/Button";
 import { useBillApi } from "../features/bills/api";
 import { useGroupApi, type GroupDetail } from "../features/groups/api";
 import { GroupDetails } from "../features/groups/GroupDetails";
-import { GroupPage } from './GroupPage';
+import { GroupPage, GroupPageHeading } from './GroupPage';
 import { ReceiptDrafts } from "../features/receipts/drafts/ReceiptDrafts";
 
 // `title` renders the heading for the group, which is undefined until the group page loads.
@@ -62,14 +62,16 @@ export function GroupBills({ id, selectedRepaymentId, onDeleted, title }: {
     live.current?.retry();
   }
   return <>
-    {data ? <GroupPage data={data} title={title(data.group)} api={api} selectedRepaymentId={selectedRepaymentId}
-      openMembers={() => setMembersOpen(true)} refresh={() => live.current?.retry()}
-      drafts={<ReceiptDrafts key={`${id}:${revision}`} groupId={id} open={draftId => { window.location.hash = routes.newBill(id, draftId); }} />} />
-      : <section className="group-page">
-        <header className="group-page-heading"><div className="group-page-title">{title(undefined)}</div></header>
-        {(error || accessError) && <Notification><p>{accessError ? errorMessage(accessError) : "Couldn't load this group."}</p><Button onClick={() => setRevision(n => n + 1)}>Try again</Button></Notification>}
-        <LoadingFinancials label="Loading group" />
-      </section>}
+    <section className="group-page">
+      {/* One heading for loading and loaded, so an open group switcher stays open when the group loads. */}
+      <GroupPageHeading group={data?.group} title={title(data?.group)} openMembers={() => setMembersOpen(true)} />
+      {data ? <GroupPage data={data} api={api} selectedRepaymentId={selectedRepaymentId} refresh={() => live.current?.retry()}
+        drafts={<ReceiptDrafts key={`${id}:${revision}`} groupId={id} open={draftId => { window.location.hash = routes.newBill(id, draftId); }} />} />
+        : <>
+          {(error || accessError) && <Notification><p>{accessError ? errorMessage(accessError) : "Couldn't load this group."}</p><Button onClick={() => setRevision(n => n + 1)}>Try again</Button></Notification>}
+          <LoadingFinancials label="Loading group" />
+        </>}
+    </section>
     {data && error && <Notification><p>{error}</p><Button onClick={() => live.current?.retry()}>Try again</Button></Notification>}
     {membersOpen && <GroupDetails id={id} api={groups} close={closeMembers} onDeleted={onDeleted} onLeft={onDeleted} />}
   </>;

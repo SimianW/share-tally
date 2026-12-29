@@ -178,7 +178,7 @@ async function importBillFile(env) {
 
 // A failed scan leaves a draft with only its photo. An import deletes that photo, so it asks first.
 async function importOverPhoto(env) {
-  const { alice, group, newBillRoute } = await receiptGroup(env);
+  const { alice, group, memberIds, newBillRoute } = await receiptGroup(env);
   await alice.goto(newBillRoute);
   await alice.getByLabel('Choose a receipt image').setInputFiles({
     name: 'receipt.png', mimeType: 'image/png', buffer: await receiptPhoto(300, 500),
@@ -204,6 +204,26 @@ async function importOverPhoto(env) {
   await confirm.getByRole('button', { name: 'Replace draft', exact: true }).click();
   await expect(alice.getByLabel('Bill title', { exact: true })).toHaveValue('Dinner');
   assert.equal((await saved()).photo, null);
+
+  // A draft holding only receipt pricing asks too.
+  const blank = { subtotalCents: null, taxCents: 0, discountCents: 0, extraCents: 0, pricesIncludeTax: false };
+  for (const pricing of [{ subtotalCents: 1000 }, { taxCents: 130 }, { discountCents: 200 }, { extraCents: -50 }, { pricesIncludeTax: true }]) {
+    const pricedId = randomUUID();
+    const { draft: priced } = await env.api(`/groups/${group.id}/receipt-drafts/${pricedId}`, 'alice-token', 'PUT', {
+      revision: 0,
+      data: {
+        mode: 'items', title: '', purchaseDate: '2026-09-24', timeZone: 'America/Toronto',
+        notes: '', totalCents: null, participantIds: [memberIds.Alice], items: [], receipt: { ...blank, ...pricing },
+      },
+    });
+    await alice.goto(`${newBillRoute}/${pricedId}`);
+    await alice.reload(); // The editor below belongs to this draft, not the one before it.
+    await expect(alice.getByRole('button', { name: 'Import a bill', exact: true })).toBeVisible();
+    await pick();
+    await expect(confirm, `Asks before replacing ${Object.keys(pricing)[0]}`).toBeVisible();
+    await confirm.getByRole('button', { name: 'Keep draft', exact: true }).click();
+    assert.deepEqual((await env.api(`/receipt-drafts/${pricedId}`)).draft.data, priced.data);
+  }
 }
 
 async function replaceDraft(env) {

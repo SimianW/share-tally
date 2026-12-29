@@ -102,15 +102,12 @@ export function useReceiptApi() {
       photo: (id: string, expiresAt: string) => cache.fetchQuery({
         queryKey: [`/receipt-drafts/${id}/photo`, expiresAt],
         staleTime: Infinity,
-        queryFn: async ({ signal }) => {
-          const token = await getToken();
-          const response = await fetch(`/api/receipt-drafts/${id}/photo`, {
-            signal: AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
-            headers: { Authorization: `Bearer ${token}` },
-          });
-          if (!response.ok) throw new Error("Photo unavailable or expired.");
-          return response.blob();
-        },
+        queryFn: ({ signal }) => transport.blob(`/receipt-drafts/${id}/photo`,
+          AbortSignal.any([signal, AbortSignal.timeout(60_000)])).catch(error => {
+          // The cache treats a 404 as lost access to the whole path, which would also drop a newer photo of this draft.
+          if (error instanceof BillApiError && error.status === 404) throw new Error("Photo unavailable or expired.");
+          throw error;
+        }),
       }),
     };
   }, [getToken, cache, session]);

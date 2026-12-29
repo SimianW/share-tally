@@ -37,8 +37,8 @@ export function NewBillPage({ groupId, draftId }: { groupId: string; draftId?: s
     return () => { sync.stop(); live.current = null; };
   }, [api, cache, groupId, session]);
   return <section className="receipt-page">
-    {error && <Notification tone="error" title="Could not open this group"><p>{error}</p>{!accessLost && <Button onClick={() => live.current?.retry()}>Try again</Button>}</Notification>}
+    {error && <Notification tone="error" title={group ? undefined : "Could not open this group"}><p>{error}</p>{!accessLost && <Button onClick={() => live.current?.retry()}>Try again</Button>}</Notification>}
     {!group && !error && <p role="status">Opening group…</p>}
-    {group && <ReceiptDraftForm group={group} id={draftId} close={() => { window.location.hash = routes.groupBills(groupId); }} created={bill => { window.location.hash = routes.bill(bill.id); }} />}
+    {group && <ReceiptDraftForm group={group} groupStale={!!error} id={draftId} close={() => { window.location.hash = routes.groupBills(groupId); }} created={bill => { window.location.hash = routes.bill(bill.id); }} />}
   </section>;
 }
