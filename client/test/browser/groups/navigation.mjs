@@ -296,8 +296,19 @@ async function checkNavigation(page, pageFor) {
   await expect(fresh.getByRole('status', { name: 'Loading group', exact: true })).toBeVisible();
   assert.ok((await fresh.locator('.financial-skeleton').boundingBox()).height >= 300);
   await expect(groupNet(fresh)).toHaveCount(0);
+  // A switcher opened while the group loads stays open, with its focus, once the group arrives.
+  await expect(groupSwitcher(fresh)).toHaveAccessibleName('Costco friends');
+  await groupSwitcher(fresh).click();
+  const loadingSwitcher = fresh.getByRole('listbox', { name: 'Switch group', exact: true });
+  const loadingOption = loadingSwitcher.getByRole('option', { name: 'Costco friends', exact: true });
+  await expect(loadingOption).toBeFocused();
+  await expect(groupNet(fresh)).toHaveCount(0);
   release();
   await expect(groupNet(fresh)).toContainText('$59.97');
+  await expect(loadingSwitcher).toBeVisible();
+  await expect(loadingOption).toBeFocused();
+  await fresh.keyboard.press('Escape');
+  await expect(loadingSwitcher).toHaveCount(0);
   await fresh.unroute(pattern);
   await fresh.route(pattern, route => route.fulfill({ status: 503, json: { error: 'Temporarily unavailable' } }));
   await fresh.reload();
