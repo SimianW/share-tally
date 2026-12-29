@@ -58,7 +58,8 @@ export async function saveDraft(
     new Set(input.data.items.map((i) => i.id)).size !== input.data.items.length
   )
     throw new BillError(400, "Item IDs must be unique.");
-  if (input.photoBase64 === null) input.data = withoutEvidence(input.data);
+  // Evidence describes the previous photo; saving a removal or replacement drops it.
+  if (input.photoBase64 !== undefined) input.data = withoutEvidence(input.data);
   // Canonicalize before the idempotency comparison as well as persistence.
   // A supplied final cost matters only when its manual override is enabled.
   input.data.items = priceDraft(input.data).items;
@@ -96,7 +97,8 @@ export async function saveDraft(
         .where(eq(receiptPhotos.draftId, id));
       if (
         !old.billId &&
-        isDeepStrictEqual(withoutLegacyShare(old.data), input.data) &&
+        // Allocations can hold -0, which the stored JSON returns as 0.
+        isDeepStrictEqual(withoutLegacyShare(old.data), JSON.parse(JSON.stringify(input.data))) &&
         (photo === undefined || (photo === null ? !oldPhoto : oldPhoto?.base64 === photo.toString("base64")))
       )
         return {

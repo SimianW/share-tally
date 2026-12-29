@@ -2674,6 +2674,42 @@ test('an initiated bill stores no copy of its receipt text, and repeated request
   assert.equal((await pool.query('SELECT count(*)::int AS n FROM bills')).rows[0].n, 1);
 });
 
+test('retrying a photo replacement on a scanned draft after a lost reply returns the saved draft', async () => {
+  const { group, id, saved } = await scannedDraft();
+  await modelControl('recorded-evidence', 'recorded-evidence-ready');
+  let scanned;
+  try {
+    await json(await api(`/receipt-drafts/${id}/extract`, 'alice-token', 'POST', { revision: saved.revision }));
+    scanned = await awaitModelDraft(id);
+  } finally {
+    await modelControl('recorded-evidence-off', 'recorded-evidence-stopped');
+  }
+  assert.ok(scanned.data.items[0].evidence);
+  const sharp = (await import('sharp')).default;
+  const photoBase64 = (await sharp({ create: { width: 8, height: 8, channels: 3, background: 'blue' } }).png().toBuffer()).toString('base64');
+  // The editor still holds the previous scan's evidence when it sends the new photo.
+  const save = () => api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', { revision: scanned.revision, data: scanned.data, photoBase64 });
+  const replaced = (await json(await save())).draft;
+  assert.equal(replaced.revision, scanned.revision + 1);
+  assert.equal(replaced.data.items[0].evidence, undefined);
+  assert.deepEqual((await json(await save())).draft, replaced);
+});
+
+test('retrying a save with a negative adjustment and an item it cannot reach returns the saved draft', async () => {
+  const { group, draft } = await setup(false);
+  const { requestId: _requestId, ...fields } = draft;
+  for (const [extraCents, prices] of [[-1, [100, 100]], [-50, [100, 0]]] as const) {
+    const id = crypto.randomUUID();
+    const body = { revision: 0, data: { ...fields, mode: 'items',
+      receipt: { subtotalCents: null, taxCents: 0, discountCents: 0, extraCents, pricesIncludeTax: false },
+      items: prices.map((amountCents, index) => ({ id: crypto.randomUUID(), name: `Item ${index}`, originalText: '', quantity: '1', taxable: true, manualFinal: false, amountCents, discountCents: 0, finalCents: null })) } };
+    const save = () => api(`/groups/${group.id}/receipt-drafts/${id}`, 'alice-token', 'PUT', body);
+    const saved = (await json(await save())).draft;
+    assert.equal(saved.data.items[0].finalCents, 100 + extraCents);
+    assert.deepEqual((await json(await save())).draft, saved);
+  }
+});
+
 test('per-scan latency logs contain timings and outcome but no receipt details', async () => {
   const { id, saved } = await scannedDraft();
   await modelControl('recorded-evidence', 'recorded-evidence-ready');
