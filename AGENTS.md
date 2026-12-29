@@ -7,6 +7,7 @@ Before planning or implementing, read `docs/project-brief.md` for ownership and 
 Before adding a file or a cross-module import, read [docs/architecture.md](docs/architecture.md).
 Before running checks or tests, read [docs/development.md](docs/development.md).
 Before changing deployment, CI or releases, read [docs/operations.md](docs/operations.md).
+Before changing this file, `docs/` or package scripts to steer agents, read [scripts/agent-evals/README.md](scripts/agent-evals/README.md).
 
 ## Agent skills
 

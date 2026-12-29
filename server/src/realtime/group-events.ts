@@ -14,10 +14,13 @@ const started = randomUUID();
 const memberChanges = new Map<string, number>();
 const memberVersion = (userId: string) => JSON.stringify({ version: `${started}:${memberChanges.get(userId) ?? 0}` });
 
+// An ended stream stays in its set until its asynchronous close, which a slow
+// reader can delay; writing to it would throw.
+const ended = (response: Response) => response.writableEnded || response.destroyed;
+
 function changed(streams: Map<string, Set<Response>>, key: string, data = '{}') {
   for (const response of streams.get(key) ?? []) {
-    // An ended stream stays in its set until its asynchronous close; writing to it would throw.
-    if (response.writableEnded || response.destroyed) continue;
+    if (ended(response)) continue;
     // A slow reader reconnects and fetches a snapshot instead of buffering history.
     if (!response.write(`event: changed\ndata: ${data}\n\n`)) response.destroy();
   }
@@ -36,6 +39,7 @@ export function notifyMembersChanged(userIds: string[]) {
 
 export function notifyGroupDeleted(groupId: string, name: string) {
   for (const response of subscribers.get(groupId) ?? []) {
+    if (ended(response)) continue;
     // end(data) queues the final event before the stream's EOF, even under backpressure.
     response.end(`event: group-deleted\ndata: ${JSON.stringify({ id: groupId, name })}\n\n`);
   }
@@ -46,7 +50,7 @@ export function notifyGroupDeleted(groupId: string, name: string) {
 // saying which, and end; other members' streams continue.
 export function notifyMembershipEnded(groupId: string, userId: string, name: string, removed: boolean) {
   for (const response of subscribers.get(groupId) ?? []) {
-    if (streamUsers.get(response) === userId)
+    if (streamUsers.get(response) === userId && !ended(response))
       response.end(`event: membership-ended\ndata: ${JSON.stringify({ id: groupId, name, removed })}\n\n`);
   }
 }

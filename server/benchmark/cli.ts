@@ -40,7 +40,7 @@ async function main() {
   const serialized = `${JSON.stringify(report, null, 2)}\n`;
   if (typeof json === "string") await writeFile(json, serialized);
   process.stdout.write(json === true ? serialized : readableReport(report));
-  const invalid = [...report.public.receipts, ...report.legacy.receipts].some((row) => row.errors.length > 0);
+  const invalid = [...report.public.receipts, ...report.outsideGate.receipts, ...report.legacy.receipts].some((row) => row.errors.length > 0);
   process.exitCode = report.gate.status === "regression" ? 1 : invalid || (report.gate.status === "incomplete" && !allowIncomplete) ? 2 : 0;
 }
 main().catch((error: unknown) => {

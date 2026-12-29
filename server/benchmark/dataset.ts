@@ -5,7 +5,8 @@ import { z } from "zod";
 import { readJson, RecordingError } from "./recordings.js";
 import type { ReceiptLabel } from "./scorer.js";
 
-export interface DatasetEntry { id: string; label: ReceiptLabel; imageSha256?: string; imagePath?: string; fixture?: string }
+export interface DatasetEntry { id: string; label: ReceiptLabel; imageSha256?: string; imagePath?: string; fixture?: string;
+  /** Scored and reported, but never counted toward the release gate (#114). */ outsideGate?: boolean }
 const entrySchema = z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]+$/), groundTruth: z.string().min(1), image: z.string().nullable().optional(), imageSha256: z.string().regex(/^[a-f0-9]{64}$/).optional(), fixture: z.string().optional() }).passthrough();
 // Full corpus arithmetic/provenance validation stays in validate_receipts.py.
 // Here reject malformed inputs instead of quietly treating them as missing recordings.
@@ -49,7 +50,9 @@ export async function loadDataset(root: string) {
   const publicEntries: DatasetEntry[] = [];
   for (const dir of (await readdir(resolve(root, "receipts"), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!dir.isDirectory() || dir.name === "owner-slots") continue;
-    publicEntries.push(...await readManifest(resolve(root, "receipts", dir.name, "manifest.json"), false));
+    const entries = await readManifest(resolve(root, "receipts", dir.name, "manifest.json"), false);
+    // The app supports CAD only, and CORD's rupiah amounts are far above its CAD 10,000 limit.
+    publicEntries.push(...entries.map((entry) => dir.name === "cord" && entry.label.currency !== "CAD" ? { ...entry, outsideGate: true } : entry));
   }
   if (new Set(publicEntries.map((entry) => entry.id)).size !== publicEntries.length) throw new RecordingError("Duplicate public receipt IDs.");
   const legacyPath = resolve(root, "legacy", "manifest.json");

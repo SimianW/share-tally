@@ -182,12 +182,14 @@ test("zero items record the production no-call path, validate input/version/conf
     { ...saved, config: { ...config, model: "changed" } },
     { ...saved, input: { stale: true }, inputSha256: inputHash({ stale: true }) },
     { ...saved, outcome: { kind: "result" as const, value: envelope([]) } },
+    { ...saved, outcome: { kind: "skipped" as const, reason: "scan-failed" as const } },
   ]) await assert.rejects(invokeAdapter(candidateAdapter, empty, changed));
   await assert.rejects(invokeAdapter(candidateAdapter, synthetic, saved), /count/);
   await assert.rejects(invokeAdapter(candidateAdapter, synthetic, recording(synthetic, { kind: "skipped", reason: "no-items" })), /drift/);
   const baselineInput = noModelInput({ config, items: [], context: { merchant: null, currency: null } });
   const baseline = { ...saved, version: BASELINE_MODEL_VERSION, input: baselineInput, inputSha256: inputHash(baselineInput) };
   assert.equal((await invokeAdapter(baselineAdapter, empty, baseline)).complete, true);
+  await assert.rejects(invokeAdapter(baselineAdapter, empty, { ...baseline, outcome: { kind: "skipped", reason: "scan-failed" } }), /drift/);
 });
 
 test("shared production builder/parser retain HTTP wire and parse behavior", async () => {

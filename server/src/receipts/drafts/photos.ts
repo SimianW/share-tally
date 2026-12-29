@@ -1,7 +1,7 @@
 import { requireMember } from '../../groups/group-access.js';
 import { editable, ownDraft } from './access.js';
 import { withoutEvidence } from './evidence.js';
-import { and, eq, lte, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, lte, ne } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../../db/index.js";
 import { normalizeReceiptPhoto } from "../photos/receipt-photo.js";
@@ -61,17 +61,19 @@ export async function photoBytes(
   });
 }
 export async function purgeExpiredPhotos() {
+  // One cutoff for every step: a photo expiring meanwhile waits for the next purge.
+  const now = new Date();
   await db.transaction(async (tx) => {
     const expired = await tx.select({ draftId: receiptPhotos.draftId })
       .from(receiptPhotos).where(and(
-        lte(receiptPhotos.expiresAt, new Date()), ne(receiptPhotos.base64, ""),
+        lte(receiptPhotos.expiresAt, now), ne(receiptPhotos.base64, ""),
       ));
     for (const { draftId } of expired) {
       const [draft] = await tx.select().from(receiptDrafts)
         .where(eq(receiptDrafts.id, draftId)).for("update");
       const [photo] = await tx.select({ expiresAt: receiptPhotos.expiresAt })
         .from(receiptPhotos).where(eq(receiptPhotos.draftId, draftId));
-      if (draft && photo && photo.expiresAt <= new Date() &&
+      if (draft && photo && photo.expiresAt <= now &&
           (draft.data.receipt?.evidence || draft.data.items.some((item) => item.evidence)))
         await tx.update(receiptDrafts).set({
           data: withoutEvidence(draft.data),
@@ -80,11 +82,11 @@ export async function purgeExpiredPhotos() {
         }).where(eq(receiptDrafts.id, draftId));
     }
     // The evidence and photo become unavailable together, even for initialized bills.
-    await tx.delete(receiptEvidence).where(
-      sql`${receiptEvidence.draftId} in (select draft_id from receipt_photos where expires_at <= now())`,
-    );
+    await tx.delete(receiptEvidence).where(inArray(receiptEvidence.draftId,
+      tx.select({ draftId: receiptPhotos.draftId }).from(receiptPhotos).where(lte(receiptPhotos.expiresAt, now)),
+    ));
     await tx.update(receiptPhotos).set({ base64: "" }).where(
-      and(lte(receiptPhotos.expiresAt, new Date()), ne(receiptPhotos.base64, "")),
+      and(lte(receiptPhotos.expiresAt, now), ne(receiptPhotos.base64, "")),
     );
   });
 }

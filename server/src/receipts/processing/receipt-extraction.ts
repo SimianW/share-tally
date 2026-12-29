@@ -3,7 +3,8 @@ import { z } from "zod";
 import { priceDraft } from "../pricing/receipt-pricing.js";
 import { boundedArray, itemEvidence, receiptEvidenceFields, type DraftItemInput } from "../receipt-input.js";
 import { needsCheckForScan } from "../receipt-needs-check.js";
-const money = z.number().min(0).max(10000);
+export const MAX_RECEIPT_AMOUNT = 10000;
+const money = z.number().min(0).max(MAX_RECEIPT_AMOUNT);
 export const extractedReceipt = z.object({
   merchant: z.string().nullable(),
   text: z.string().max(100000).optional(),
@@ -36,7 +37,9 @@ export const extractedReceipt = z.object({
   discountTotal: money.nullable(),
   discountFallback: z.boolean().optional(),
   taxTotal: money.nullable(),
-  otherCharges: z.number().min(-10000).max(10000).nullable(),
+  otherCharges: z.number().min(-MAX_RECEIPT_AMOUNT).max(MAX_RECEIPT_AMOUNT).nullable(),
+  /** A receipt-wide amount was left empty, so each item's part of it needs checking. */
+  splitUncertain: z.boolean().optional(),
   warnings: z.array(z.string()),
 });
 export type ExtractedReceipt = z.infer<typeof extractedReceipt>;
@@ -53,7 +56,7 @@ export function extractionDefaults(data: ExtractedReceipt) {
     );
   const items: DraftItemInput[] = data.items.map((i) => ({
     id: randomUUID(),
-    needsCheck: needsCheckForScan({ amountCents: i.amount === null ? null : cents(i.amount), evidence: i.evidence }),
+    needsCheck: data.splitUncertain || needsCheckForScan({ amountCents: i.amount === null ? null : cents(i.amount), evidence: i.evidence }),
     manualFinal: false,
     taxable: i.taxable,
     originalText: i.description.slice(0, 1000),

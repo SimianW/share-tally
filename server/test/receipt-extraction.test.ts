@@ -187,6 +187,69 @@ test("Azure discount total preserves both own and receipt-wide discounts through
   assert.equal(draft.receipt.discountFallback, false);
   assert.equal(draft.items.length, 2);
 });
+test("an amount outside the accepted range is left empty for checking and never fails the scan", async () => {
+  const scan = async (change: (fields: any) => void) => {
+    const raw = structuredClone(recorded("costco-coupon.synthetic"));
+    const fields = raw.documents[0].fields;
+    fields.TotalTax = { valueCurrency: { amount: 1.3, currencyCode: "CAD" } };
+    change(fields);
+    const { warnings, ...draft } = extractionDefaults(await extractorFor(raw).extract(Buffer.from("image")));
+    return { ...draft, leftEmpty: warnings.flatMap((warning) => /CAD 10,000 limit, so they were left empty: (.*?)\. /.exec(warning)?.[1] ?? []) };
+  };
+  const set = (field: any, amount: number) => { field.valueCurrency.amount = amount; };
+
+  const intact = await scan(() => {});
+  assert.deepEqual(intact.leftEmpty, []);
+  assert.deepEqual([intact.totalCents, intact.receipt.subtotalCents, intact.receipt.taxCents], [2500, 2500, 130]);
+  assert.deepEqual(intact.items.map((item) => [item.amountCents, item.discountCents, item.needsCheck]), [[2000, 300, false], [1000, 200, false]]);
+
+  // 25.00 read without its decimal point, and one cent past the limit.
+  for (const amount of [129999, 10000.01, -5]) {
+    const total = await scan((fields) => set(fields.Total, amount));
+    assert.deepEqual(total.leftEmpty, ["the total"]);
+    assert.equal(total.totalCents, null);
+    assert.deepEqual([total.receipt.subtotalCents, total.receipt.taxCents], [2500, 130]);
+    assert.deepEqual(total.items.map((item) => item.finalCents), intact.items.map((item) => item.finalCents));
+  }
+  assert.equal((await scan((fields) => set(fields.Total, 10000))).totalCents, 1_000_000);
+
+  const tax = await scan((fields) => set(fields.TotalTax, 13000));
+  assert.deepEqual(tax.leftEmpty, ["the tax"]);
+  assert.deepEqual([tax.summary.taxCents, tax.receipt.taxCents, tax.totalCents], [null, 0, 2500]);
+
+  const subtotal = await scan((fields) => set(fields.Subtotal, 250000));
+  assert.deepEqual(subtotal.leftEmpty, ["the subtotal"]);
+  assert.deepEqual([subtotal.receipt.subtotalCents, subtotal.totalCents], [null, 2500]);
+
+  const price = await scan((fields) => set(fields.Items.valueArray[0].valueObject.TotalPrice, 200000));
+  assert.deepEqual(price.leftEmpty, ["an item price"]);
+  assert.deepEqual(price.items.map((item) => [item.amountCents, item.needsCheck]), [[null, true], [1000, false]]);
+  assert.deepEqual([price.receipt.subtotalCents, price.totalCents], [2500, 2500]);
+
+  // The readable coupon survives; the misread one is not turned into an item or a discount.
+  const coupon = await scan((fields) => set(fields.Items.valueArray[1].valueObject.TotalPrice, -30000));
+  assert.deepEqual(coupon.leftEmpty, ["a discount"]);
+  assert.deepEqual(coupon.items.map((item) => item.amountCents), [2000, 1000]);
+  assert.equal(coupon.receipt.discountCents, 200);
+
+  // These amounts decide how costs are split, so every item stays marked after the message is gone.
+  for (const draft of [tax, subtotal, coupon]) assert.ok(draft.items.every((item) => item.needsCheck));
+  assert.ok((await scan((fields) => set(fields.Total, 129999))).items.every((item) => !item.needsCheck));
+
+  // One misread tax line leaves the readable one in place, and a negative one is not subtracted.
+  for (const amount of [12999, -0.3]) {
+    const taxes = await scan((fields) => {
+      delete fields.TotalTax;
+      fields.TaxDetails = { valueArray: [1.3, amount].map((value) => ({ valueObject: { Amount: { valueCurrency: { amount: value, currencyCode: "CAD" } } } })) };
+    });
+    assert.deepEqual(taxes.leftEmpty, ["the tax"]);
+    assert.equal(taxes.receipt.taxCents, 130);
+    assert.ok(taxes.items.every((item) => item.needsCheck));
+  }
+
+  const several = await scan((fields) => { set(fields.Total, 250000); set(fields.Subtotal, 250000); });
+  assert.deepEqual(several.leftEmpty, ["the subtotal, the total"]);
+});
 test("Azure rejects foreign polling URLs without forwarding credentials and returns recoverable errors", async () => {
   let calls = 0;
   const request: typeof fetch = async () => {

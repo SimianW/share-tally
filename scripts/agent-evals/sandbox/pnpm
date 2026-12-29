@@ -1,0 +1,2 @@
+#!/bin/sh
+exec node /opt/node/lib/node_modules/corepack/dist/pnpm.js "$@"

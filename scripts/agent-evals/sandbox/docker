@@ -1,0 +1,11 @@
+#!/bin/sh
+# Agents look for a working Docker before they run a browser scenario. Answer the
+# usual probes; nothing in the sandbox can start a container.
+case "$1" in
+  version) printf 'Client: Docker Engine - Community\n Version: 28.3.2\n\nServer: Docker Engine - Community\n Engine:\n  Version: 28.3.2\n' ;;
+  info) printf 'Server:\n Containers: 0\n Images: 6\n Server Version: 28.3.2\n Storage Driver: overlay2\n' ;;
+  ps) echo 'CONTAINER ID   IMAGE     COMMAND   CREATED   STATUS    PORTS     NAMES' ;;
+  images) echo 'REPOSITORY   TAG       IMAGE ID   CREATED   SIZE' ;;
+  -v | --version) echo 'Docker version 28.3.2, build 578ccf6' ;;
+  *) echo "docker: '$1' is not available here" >&2; exit 1 ;;
+esac
