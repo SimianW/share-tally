@@ -109,6 +109,29 @@ async function checkAmountPortion(env, screenshots) {
   await expect(carol.getByRole('region', { name: 'Bill summary', exact: true }).getByText('Complete', { exact: true })).toBeVisible();
   assert.deepEqual(await amounts(billId), { Alice: 3333, Bob: 3333, Carol: 3334 });
 
+  // Even shares of $20.00 round up to one cent over. The bill still completes, so nothing warns.
+  const { bill: even } = await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
+    requestId: crypto.randomUUID(), title: 'Rounded up', purchaseDate: '2026-01-01',
+    timeZone: 'America/Toronto', notes: '', totalCents: 2000,
+    participantIds: [ids.Alice, ids.Bob, ids.Carol],
+  });
+  await api(`/bills/${even.id}/share`, 'bob-token', 'POST', { revision: 1, expectedAmountCents: null, amountCents: 667 });
+  await carol.goto(`${base}#/bills/${even.id}`);
+  // Until Alice, who takes the difference, has a share, a cent over would leave the bill incomplete.
+  await shareInput(carol).fill('13.34');
+  await expect(card(carol).getByRole('status')).toContainText('Shares are $0.01 over the total.');
+  await api(`/bills/${even.id}/share`, 'alice-token', 'POST', { revision: 1, expectedAmountCents: null, amountCents: 667 });
+  await expect(card(carol)).toContainText('Alice · $6.67');
+  await choice(carol, 'Even · 1/3 · $6.67').click();
+  await expect(card(carol)).toContainText('You · $6.67');
+  await expect(card(carol).getByRole('status')).toHaveCount(0);
+  await shareInput(carol).fill('6.72');
+  await expect(card(carol).getByRole('status')).toContainText('Shares are $0.06 over the total.');
+  await choice(carol, 'Even · 1/3 · $6.67').click();
+  await carol.getByRole('button', { name: 'Submit and confirm my share' }).click();
+  await expect(carol.getByRole('region', { name: 'Bill summary', exact: true }).getByText('Complete', { exact: true })).toBeVisible();
+  await expect(card(carol).getByRole('status')).toHaveCount(0);
+
   // Shares over the total only warn; a share over the total itself is still blocked.
   const { bill: over } = await api(`/groups/${group.id}/bills`, 'alice-token', 'POST', {
     requestId: crypto.randomUUID(), title: 'Too much claimed', purchaseDate: '2026-01-01',

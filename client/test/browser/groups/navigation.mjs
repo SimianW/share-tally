@@ -33,6 +33,14 @@ async function navigationAndAccountIsolation(env) {
   await alice.reload();
   await expect(groupNet(alice)).toContainText('$59.97');
   await expect(alice.getByRole('button', { name: 'Refresh bills', exact: true })).toHaveCount(0);
+  // The skip link moves focus past the top bar and stays on the page.
+  const skipLink = alice.getByRole('link', { name: 'Skip to content', exact: true });
+  const groupPage = alice.url();
+  await skipLink.focus();
+  await alice.keyboard.press('Enter');
+  await expect(alice.locator('#main-content')).toBeFocused();
+  await expect(alice).toHaveURL(groupPage);
+  await expect(groupNet(alice)).toContainText('$59.97');
   const newBillButton = alice.getByRole('button', { name: 'New bill', exact: true });
   const membersButton = alice.getByRole('button', { name: 'Members & invites', exact: true });
   await expect(newBillButton).toHaveCSS('min-height', '40px');
