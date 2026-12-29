@@ -251,9 +251,10 @@ export function useDraftEditor({ userId, groupId, id, photoSelected, uploading, 
     retryOpen: () => dispatch({ type: "reopened" }),
     keepEditing: () => setLeavingTo(null),
     discard() {
-      const destination = leavingTo?.destination;
+      // Home's destination is an empty hash.
+      const destination = leavingTo?.destination ?? null;
       end();
-      if (destination) replaceRoute(destination);
+      if (destination !== null) replaceRoute(destination);
       else latest.current.close();
     },
   };

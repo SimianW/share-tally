@@ -93,6 +93,15 @@ async function editorRecovery(env) {
   await expect(titleField(alice)).toHaveValue('Saved elsewhere');
   await expect(recoveredNotice(alice)).toHaveCount(0);
   await expect.poll(async () => (await storedDraft(alice, id))?.revision).toBe(saved.revision + 1);
+
+  // Discarding after the logo goes Home, not back to the group.
+  await titleField(alice).fill('Discarded on the way Home');
+  await alice.getByRole('link', { name: 'ShareTally home', exact: true }).click();
+  await alice.getByRole('button', { name: 'Discard changes', exact: true }).click();
+  await expect(discardDialog(alice)).toHaveCount(0);
+  await expect(alice.getByRole('region', { name: /^Your groups/ })).toBeVisible();
+  assert.equal(new URL(alice.url()).hash, '');
+  assert.equal(await storedDraft(alice, id), null);
 }
 
 // A scan result delivered over the live stream before the scan reply is kept.
