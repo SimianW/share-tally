@@ -8,7 +8,7 @@ export const scenarios = [
   { name: 'appearance', run: appearance },
 ];
 
-// The palette and mode pickers, then the Your share ticket in every palette.
+// The palette and mode pickers, the Your share ticket in every palette, then field sizes on touch screens.
 async function appearance(env) {
   const { pageFor, base } = env;
   const { group, ids } = await costcoFriends(env);
@@ -21,6 +21,21 @@ async function appearance(env) {
   const alice = await pageFor('alice-token', { width: 1280, height: 900 });
   await alice.goto(`${base}#/bills/${bill.id}`);
   await checkShareTicketPalettes(alice, screenshots);
+  const phone = await pageFor('alice-token', { width: 390, height: 844 }, { hasTouch: true });
+  await phone.goto(`${base}#/bills/${bill.id}`);
+  await checkTouchFieldSize(phone);
+}
+
+// iOS zooms into a focused field under 16px. Bill fields inherit smaller text,
+// so on a touch screen only the global (pointer: coarse) rule keeps them at 16px.
+async function checkTouchFieldSize(phone) {
+  assert.ok(await phone.evaluate(() => matchMedia('(pointer: coarse)').matches), 'Touch emulation must match (pointer: coarse)');
+  await phone.getByRole('button', { name: 'Edit details & participants' }).click();
+  for (const name of ['Title', 'Notes']) {
+    const size = await phone.getByRole('dialog').getByLabel(name, { exact: true })
+      .evaluate(field => parseFloat(getComputedStyle(field).fontSize));
+    assert.ok(size >= 16, `${name} is ${size}px on a touch screen`);
+  }
 }
 
 const storageKey = 'share-tally-palette';
