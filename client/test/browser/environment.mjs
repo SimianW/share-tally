@@ -81,7 +81,7 @@ export async function startEnvironment({ backend = true, remoteHost = null, firs
     const vite = await createServer({
       root: clientRoot, configFile: false, envDir: false, logLevel: 'warn',
       // Keep the test-only Clerk bundle separate from production dependency caching.
-      cacheDir: `${clientRoot}node_modules/.vite-smoke`,
+      cacheDir: `${clientRoot}node_modules/.vite-smoke${process.env.SHARE_TALLY_BROWSER_WORKER ?? ''}`,
       define: { 'import.meta.env.VITE_CLERK_PUBLISHABLE_KEY': JSON.stringify('test-only-clerk-boundary') },
       plugins: [themeBootstrap(), { name: 'smoke-clerk', enforce: 'pre', resolveId(id) {
         if (id === '@clerk/react') return `${clientRoot}test/clerk.tsx`;

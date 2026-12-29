@@ -82,9 +82,10 @@ pnpm test:browser draft-save-and-recovery
 pnpm test:receipts scan-fallback processing-recovery
 pnpm test:browser --list
 pnpm test:browser --all
+pnpm test:browser --all --parallel
 ```
 
-`--all` runs every scenario in every suite, as the [release gate](operations.md#browser-release-gate) does.
+`--all` runs every scenario in every suite. The [release gate](operations.md#browser-release-gate) adds `--parallel` to run the Nginx soaks, initial subscription failure and SSE deletion races alone, then use up to three worker processes for the rest. Each worker has its own Vite dependency cache and runs one scenario at a time. The parent holds the heavy-check lock and waits for every worker to finish cleanup. Omit `--parallel` to reproduce the serial run.
 
 To refresh the README screenshots with fictional data, run `cd client && node ../scripts/build-domain.mjs && node scripts/capture-readme.mjs`; it reuses the browser harness and is outside the release gate.
 
@@ -94,7 +95,7 @@ A failing scenario is reported by name; screenshots of its open pages are kept i
 
 The browser container uses its own network namespace. Its loopback relay forwards the application's port to Vite through Docker's `host-gateway`, preserving localhost secure contexts, `receipt.test` plain-HTTP contexts and intercepted upstream requests. Vite listens on all interfaces while a scenario runs, so run these test-only identities and services on a trusted development machine. An unrelated remote Docker daemon cannot reach Vite using this setup. Host executable overrides such as `PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH` no longer apply.
 
-Run the browser suites sequentially because they share Vite's dependency cache. Other jobs may create and remove Docker bridges without interrupting Chromium. A remaining `ERR_NETWORK_CHANGED` is still reported as a failure, with no automatic retry. If the browser cannot reach Vite, check Docker's host-gateway access and local firewall rules. Avoid deleting `~/.cache/ms-playwright` without checking other projects: it is shared, even though these tests no longer need its browsers.
+Use one browser command at a time, even with `--parallel`. Other jobs may create and remove Docker bridges without interrupting Chromium. A remaining `ERR_NETWORK_CHANGED` is still reported as a failure, with no automatic retry. If the browser cannot reach Vite, check Docker's host-gateway access and local firewall rules. Avoid deleting `~/.cache/ms-playwright` without checking other projects: it is shared, even though these tests no longer need its browsers.
 
 `server/test/domain.test.ts` covers exact arithmetic and pricing edge cases; existing API and browser suites exercise financial, authorization, concurrency and interaction behavior.
 
