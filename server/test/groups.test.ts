@@ -375,8 +375,10 @@ test('deletion notifies every connected member with its name after commit, then 
   const group = await create();
   await inviteMember(group.id);
   const controllers = [new AbortController(), new AbortController()];
+  // Bob spells the ID in uppercase; his stream must hear the same events.
+  const watched = [group.id, group.id.toUpperCase()];
   const responses = await Promise.all(['alice-token', 'bob-token'].map((token, i) =>
-    fetch(`${baseUrl}/api/groups/${group.id}/events`, {
+    fetch(`${baseUrl}/api/groups/${watched[i]}/events`, {
       headers: { Authorization: `Bearer ${token}` }, signal: controllers[i]!.signal,
     })));
   for (const response of responses) {

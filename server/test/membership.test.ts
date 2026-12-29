@@ -225,6 +225,22 @@ test('departure requires an exactly zero net balance in that group, whichever wa
   assert.equal((await detail(other.id, 'bob-token')).memberCount, 2);
 });
 
+test('a group ID in uppercase gets the same answer as in lowercase', async () => {
+  const group = await members('bob-token', 'carol-token');
+  await bill(group.id, group.alice, { [group.alice]: 500, [group.bob]: 500 });
+  const id = group.id.toUpperCase();
+  assert.notEqual(id, group.id);
+  const owes = [{ code: 'nonzero_balance', netCents: -500 }];
+  assert.deepEqual(await json(await eligibility(id, group.bob)), { eligible: false, reasons: owes });
+  assert.deepEqual((await json(await leave(id, 'bob-token'), 409)).reasons, owes);
+  assert.deepEqual((await json(await remove(id, group.bob), 409)).reasons, owes);
+  const deletion = await json(await api(`/groups/${group.id}/deletion`));
+  assert.equal(deletion.eligible, false);
+  assert.deepEqual(await json(await api(`/groups/${id}/deletion`)), deletion);
+  assert.deepEqual((await json(await api(`/groups/${id}`, 'alice-token', 'DELETE'), 409)).reasons, deletion.reasons);
+  assert.equal((await detail(group.id)).memberCount, 3);
+});
+
 test('a zero-net member leaves even while pairwise direct debts remain, and remaining balances stay correct', async () => {
   const group = await members('bob-token', 'carol-token');
   // Bob owes Alice, Carol owes Bob and Alice owes Carol 1000 each: every net is zero.

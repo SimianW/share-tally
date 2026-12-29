@@ -59,10 +59,12 @@ export function createGroupsRouter(profiles: ProfileReader, avatars: AvatarReade
   });
 
   const uuid = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-  router.param('groupId', (_req, res, next, id: string) => {
+  router.param('groupId', (req, res, next, id: string) => {
     if (!uuid.test(id)) {
       res.status(404).json({ error: 'Group not found.' }); return;
     }
+    // PostgreSQL returns uuids in lowercase, and balances are looked up by that spelling.
+    req.params.groupId = id.toLowerCase();
     next();
   });
 
